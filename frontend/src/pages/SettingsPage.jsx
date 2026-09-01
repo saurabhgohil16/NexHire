@@ -23,11 +23,11 @@ const SettingsPage = () => {
   const [saved, setSaved]           = useState(false);
   const [error, setError]           = useState('');
 
-  const isValidKey = apiKey.startsWith('AIza') && apiKey.length > 20;
+  const isValidKey = apiKey.trim().length >= 15;
 
   const handleSave = async () => {
     if (!isValidKey) {
-      setError('That doesn\'t look like a valid Gemini API key. It should start with "AIza".');
+      setError('Please enter a valid API key (minimum 15 characters).');
       return;
     }
 
@@ -36,7 +36,7 @@ const SettingsPage = () => {
     setSaved(false);
 
     try {
-      await axiosInstance.post('/user/apikey', { geminiApiKey: apiKey });
+      await axiosInstance.post('/user/apikey', { geminiApiKey: apiKey.trim() });
       setSaved(true);
       setApiKey(''); // clear from UI immediately after save — never keep in state
     } catch (err) {
@@ -94,7 +94,7 @@ const SettingsPage = () => {
                   setError('');
                   setSaved(false);
                 }}
-                placeholder="AIzaSy..."
+                placeholder="Paste API key (e.g. AQ... or AIza...)"
                 className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-4 py-2.5 pr-10 text-sm font-mono placeholder-gray-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
               />
               <button
@@ -109,7 +109,7 @@ const SettingsPage = () => {
             {/* Live validation hint */}
             {apiKey.length > 0 && (
               <p className={`text-xs mt-1.5 transition ${isValidKey ? 'text-green-500' : 'text-yellow-600'}`}>
-                {isValidKey ? '✓ Key format looks valid' : 'Key should start with "AIza"'}
+                {isValidKey ? '✓ Key format looks valid' : 'Key must be at least 15 characters long'}
               </p>
             )}
           </div>
