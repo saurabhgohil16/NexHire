@@ -9,6 +9,8 @@ import {
   HelpCircle,
   Sparkles,
   XCircle,
+  Lightbulb,
+  ArrowRight,
 } from 'lucide-react';
 import axiosInstance from '@/api/axiosInstance';
 import PageWrapper from '@/components/layout/PageWrapper';
@@ -367,6 +369,59 @@ const KnowledgeTopicPage = () => {
               <Button onClick={handleSubmitQuiz} loading={grading}>
                 {quizResult ? 'Retake & Grade' : 'Check Answers'}
               </Button>
+            </div>
+          </Card>
+        )}
+
+        {/* Key Takeaways */}
+        {topic.keyTakeaways?.length > 0 && (
+          <Card className="p-6 sm:p-7 space-y-3 bg-primary-soft/25 border-primary/20">
+            <div className="flex items-center gap-2">
+              <Lightbulb size={18} className="text-primary shrink-0" />
+              <SectionHeader title="Key Takeaways" />
+            </div>
+            <ul className="space-y-2 text-sm text-foreground/90">
+              {topic.keyTakeaways.map((point, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <CheckCircle2 size={15} className="text-primary mt-0.5 shrink-0" />
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+
+        {/* Related Published Topics */}
+        {topic.relatedTopics?.length > 0 && (
+          <Card className="p-6 sm:p-7 space-y-4">
+            <SectionHeader
+              title="Related Topics"
+              description="Continue building connected placement fundamentals"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {topic.relatedTopics.map((rel) => {
+                const relLvl = LEVEL_META[rel.level] || LEVEL_META.beginner;
+                return (
+                  <Link
+                    key={rel.slug}
+                    to={`/learn/${rel.slug}`}
+                    className="group p-4 rounded-xl border border-border bg-surface-muted/40 hover:border-primary/40 hover:bg-surface-muted/80 transition-colors flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge variant="neutral">{rel.subject}</Badge>
+                        <Badge variant={relLvl.variant}>{relLvl.label}</Badge>
+                      </div>
+                      <p className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors">
+                        {rel.title}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                      Read guide <ArrowRight size={12} />
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           </Card>
         )}

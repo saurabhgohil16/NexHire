@@ -11,6 +11,9 @@ const {
     deleteUser,
     listContent,
     toggleContentPublish,
+    getKnowledgeTopicAdmin,
+    createKnowledgeTopic,
+    updateKnowledgeTopic,
     getMonitoring,
     getAuditLogs,
     getSettings,
@@ -59,6 +62,20 @@ router.patch(
     ],
     handleValidationErrors,
     toggleContentPublish
+);
+
+router.get(
+    '/knowledge/:id',
+    [param('id').isMongoId().withMessage('Invalid topic ID')],
+    handleValidationErrors,
+    getKnowledgeTopicAdmin
+);
+router.post('/knowledge', createKnowledgeTopic);
+router.put(
+    '/knowledge/:id',
+    [param('id').isMongoId().withMessage('Invalid topic ID')],
+    handleValidationErrors,
+    updateKnowledgeTopic
 );
 
 router.get('/monitoring', getMonitoring);

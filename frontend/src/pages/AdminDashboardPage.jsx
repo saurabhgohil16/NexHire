@@ -354,6 +354,7 @@ const AdminDashboardPage = () => {
             search={contentSearch}
             onSearchChange={setContentSearch}
             onTogglePublish={handleTogglePublish}
+            onRefresh={() => fetchContent(contentType, debouncedContentSearch)}
           />
         )}
 

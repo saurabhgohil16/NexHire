@@ -782,12 +782,9 @@ const SEED_KNOWLEDGE = [
     },
 ];
 
-const ensureSeedKnowledge = async () => {
-    const existingCount = await KnowledgeTopic.countDocuments();
-    if (existingCount >= SEED_KNOWLEDGE.length) {
-        return { seeded: false, count: existingCount };
-    }
+const { ensureSeedKnowledgeExpansion } = require('./seedKnowledgeExpansion');
 
+const ensureSeedKnowledge = async () => {
     let inserted = 0;
     for (const item of SEED_KNOWLEDGE) {
         const res = await KnowledgeTopic.updateOne(
@@ -798,8 +795,10 @@ const ensureSeedKnowledge = async () => {
         if (res.upsertedCount > 0) inserted += 1;
     }
 
+    const expansion = await ensureSeedKnowledgeExpansion();
     const total = await KnowledgeTopic.countDocuments();
-    return { seeded: inserted > 0, inserted, count: total };
+    const totalInserted = inserted + (expansion.inserted || 0);
+    return { seeded: totalInserted > 0, inserted: totalInserted, count: total };
 };
 
 module.exports = { SEED_KNOWLEDGE, ensureSeedKnowledge };

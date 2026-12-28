@@ -519,6 +519,233 @@ exports.toggleContentPublish = async (req, res) => {
     }
 };
 
+const VALID_KNOWLEDGE_CATEGORIES = new Set([
+    'Programming Languages',
+    'Core Computer Science',
+    'Web Development',
+    'Data Science & AI',
+    'System Design',
+    'Interview & Placement Prep',
+]);
+
+const sanitizeKnowledgePayload = (body = {}) => {
+    const slug = String(body.slug || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+    const category = String(body.category || '').trim();
+    const subject = String(body.subject || '').trim().slice(0, 60);
+    const title = String(body.title || '').trim().slice(0, 140);
+    const level = ['beginner', 'intermediate', 'advanced'].includes(body.level) ? body.level : 'beginner';
+    const summary = String(body.summary || '').trim().slice(0, 600);
+    const readMinutes = Math.min(60, Math.max(1, parseInt(body.readMinutes, 10) || 6));
+    const isPublished = Boolean(body.isPublished);
+
+    const sections = Array.isArray(body.sections)
+        ? body.sections
+              .filter((s) => s && String(s.heading || '').trim() && String(s.body || '').trim())
+              .map((s) => ({
+                  heading: String(s.heading).trim().slice(0, 160),
+                  body: String(s.body).trim(),
+                  codeExample: String(s.codeExample || ''),
+                  language: String(s.language || 'javascript').trim().slice(0, 30),
+              }))
+        : [];
+
+    const interviewQA = Array.isArray(body.interviewQA)
+        ? body.interviewQA
+              .filter((q) => q && String(q.question || '').trim() && String(q.answer || '').trim())
+              .map((q) => ({
+                  question: String(q.question).trim(),
+                  answer: String(q.answer).trim(),
+                  frequent: Boolean(q.frequent),
+              }))
+        : [];
+
+    const quiz = Array.isArray(body.quiz)
+        ? body.quiz
+              .filter(
+                  (q) =>
+                      q &&
+                      String(q.prompt || '').trim() &&
+                      Array.isArray(q.options) &&
+                      q.options.length === 4 &&
+                      q.options.every((o) => String(o || '').trim()) &&
+                      Number.isInteger(Number(q.correctIndex)) &&
+                      Number(q.correctIndex) >= 0 &&
+                      Number(q.correctIndex) <= 3 &&
+                      String(q.explanation || '').trim()
+              )
+              .map((q) => ({
+                  prompt: String(q.prompt).trim(),
+                  options: q.options.map((o) => String(o).trim()),
+                  correctIndex: Number(q.correctIndex),
+                  explanation: String(q.explanation).trim(),
+              }))
+        : [];
+
+    const keyTakeaways = Array.isArray(body.keyTakeaways)
+        ? body.keyTakeaways.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 12)
+        : [];
+
+    const relatedSlugs = Array.isArray(body.relatedSlugs)
+        ? Array.from(
+              new Set(
+                  body.relatedSlugs
+                      .map((x) => String(x || '').trim().toLowerCase())
+                      .filter((x) => x && x !== slug)
+              )
+          ).slice(0, 8)
+        : [];
+
+    return {
+        slug,
+        category,
+        subject,
+        title,
+        level,
+        summary,
+        readMinutes,
+        sections,
+        interviewQA,
+        quiz,
+        keyTakeaways,
+        relatedSlugs,
+        isPublished,
+    };
+};
+
+// @desc    Get full knowledge topic for admin edit/preview
+// @route   GET /api/admin/knowledge/:id
+exports.getKnowledgeTopicAdmin = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid topic ID' });
+        }
+        const topic = await KnowledgeTopic.findById(req.params.id).lean();
+        if (!topic) {
+            return res.status(404).json({ success: false, message: 'Knowledge topic not found' });
+        }
+        return res.json({ success: true, topic });
+    } catch (error) {
+        console.error('[AdminController] getKnowledgeTopicAdmin error:', error.message);
+        return res.status(500).json({ success: false, message: 'Failed to load knowledge topic' });
+    }
+};
+
+// @desc    Create a new Knowledge Hub topic (draft or published)
+// @route   POST /api/admin/knowledge
+exports.createKnowledgeTopic = async (req, res) => {
+    try {
+        const data = sanitizeKnowledgePayload(req.body);
+        if (!data.slug || !data.title || !data.subject || !data.summary) {
+            return res.status(400).json({
+                success: false,
+                message: 'Slug, title, subject, and summary are required.',
+            });
+        }
+        if (!VALID_KNOWLEDGE_CATEGORIES.has(data.category)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid category.',
+            });
+        }
+
+        const exists = await KnowledgeTopic.findOne({ slug: data.slug }).select('_id').lean();
+        if (exists) {
+            return res.status(409).json({
+                success: false,
+                message: `A topic with slug "${data.slug}" already exists.`,
+            });
+        }
+
+        // Validate relatedSlugs against existing topics only
+        if (data.relatedSlugs.length > 0) {
+            const validDocs = await KnowledgeTopic.find({ slug: { $in: data.relatedSlugs } })
+                .select('slug')
+                .lean();
+            data.relatedSlugs = validDocs.map((d) => d.slug);
+        }
+
+        const maxOrder = await KnowledgeTopic.findOne({}).sort({ order: -1 }).select('order').lean();
+        const topic = await KnowledgeTopic.create({
+            ...data,
+            order: (maxOrder?.order || 33) + 1,
+        });
+
+        await logAdminAction(req, {
+            action: 'KNOWLEDGE_CREATED',
+            resourceType: 'knowledge_topic',
+            resourceId: topic._id,
+            summary: `Created knowledge topic: ${topic.title} (published=${topic.isPublished})`,
+            metadata: { slug: topic.slug, category: topic.category, isPublished: topic.isPublished },
+        });
+
+        return res.status(201).json({ success: true, topic });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ success: false, message: 'Duplicate topic slug.' });
+        }
+        console.error('[AdminController] createKnowledgeTopic error:', error.message);
+        return res.status(500).json({ success: false, message: 'Failed to create knowledge topic' });
+    }
+};
+
+// @desc    Update an existing Knowledge Hub topic
+// @route   PUT /api/admin/knowledge/:id
+exports.updateKnowledgeTopic = async (req, res) => {
+    try {
+        if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+            return res.status(400).json({ success: false, message: 'Invalid topic ID' });
+        }
+        const existing = await KnowledgeTopic.findById(req.params.id);
+        if (!existing) {
+            return res.status(404).json({ success: false, message: 'Knowledge topic not found' });
+        }
+
+        const data = sanitizeKnowledgePayload({ ...existing.toObject(), ...req.body, slug: req.body.slug || existing.slug });
+        if (!data.title || !data.subject || !data.summary) {
+            return res.status(400).json({
+                success: false,
+                message: 'Title, subject, and summary are required.',
+            });
+        }
+        if (!VALID_KNOWLEDGE_CATEGORIES.has(data.category)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid category.',
+            });
+        }
+
+        if (data.relatedSlugs.length > 0) {
+            const validDocs = await KnowledgeTopic.find({ slug: { $in: data.relatedSlugs } })
+                .select('slug')
+                .lean();
+            data.relatedSlugs = validDocs.map((d) => d.slug);
+        }
+
+        Object.assign(existing, data);
+        await existing.save();
+
+        await logAdminAction(req, {
+            action: 'KNOWLEDGE_UPDATED',
+            resourceType: 'knowledge_topic',
+            resourceId: existing._id,
+            summary: `Updated knowledge topic: ${existing.title} (published=${existing.isPublished})`,
+            metadata: { slug: existing.slug, category: existing.category, isPublished: existing.isPublished },
+        });
+
+        return res.json({ success: true, topic: existing });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ success: false, message: 'Duplicate topic slug.' });
+        }
+        console.error('[AdminController] updateKnowledgeTopic error:', error.message);
+        return res.status(500).json({ success: false, message: 'Failed to update knowledge topic' });
+    }
+};
+
 // @desc    Platform monitoring (safe status only, zero secrets)
 // @route   GET /api/admin/monitoring
 exports.getMonitoring = async (req, res) => {

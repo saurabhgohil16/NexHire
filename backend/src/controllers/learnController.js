@@ -8,6 +8,8 @@ const CATEGORIES = [
     'Core Computer Science',
     'Web Development',
     'Data Science & AI',
+    'System Design',
+    'Interview & Placement Prep',
 ];
 
 // Map interview TopicsProgress subjects to KnowledgeTopic subjects
@@ -128,6 +130,7 @@ exports.getTopics = async (req, res) => {
                 { title: { $regex: safeRegex, $options: 'i' } },
                 { subject: { $regex: safeRegex, $options: 'i' } },
                 { summary: { $regex: safeRegex, $options: 'i' } },
+                { keyTakeaways: { $regex: safeRegex, $options: 'i' } },
             ];
         }
 
@@ -194,6 +197,18 @@ exports.getTopicBySlug = async (req, res) => {
             { upsert: true, returnDocument: 'after' }
         );
 
+        // Resolve only PUBLISHED related topics so draft/unpublished items never leak to students
+        const relatedSlugs = Array.isArray(topic.relatedSlugs) ? topic.relatedSlugs : [];
+        const relatedTopics =
+            relatedSlugs.length > 0
+                ? await KnowledgeTopic.find({
+                      slug: { $in: relatedSlugs },
+                      isPublished: true,
+                  })
+                      .select('slug title subject category level readMinutes')
+                      .lean()
+                : [];
+
         return res.json({
             topic: {
                 id: topic._id,
@@ -206,6 +221,8 @@ exports.getTopicBySlug = async (req, res) => {
                 readMinutes: topic.readMinutes,
                 sections: topic.sections,
                 interviewQA: topic.interviewQA,
+                keyTakeaways: Array.isArray(topic.keyTakeaways) ? topic.keyTakeaways : [],
+                relatedTopics,
                 quiz: (topic.quiz || []).map((q, index) => ({
                     index,
                     prompt: q.prompt,

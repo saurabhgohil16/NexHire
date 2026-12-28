@@ -127,13 +127,13 @@ const KnowledgeHubPage = () => {
               staggerDuration={0.018}
             />
           }
-          description="Structured revision guides, code examples, interview Q&As, and quick quizzes across 21 core engineering topics."
+          description={`Structured revision guides, code examples, interview Q&As, and quick quizzes across ${dashboard?.totalTopics ?? 33} core engineering topics.`}
         />
 
         {/* KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <SlitRiseCard delay={0.03}>
-            <StatCard icon={BookOpen} label="Total Topics" value={dashboard?.totalTopics ?? 0} sub="4 core tracks" tone="primary" />
+            <StatCard icon={BookOpen} label="Total Topics" value={dashboard?.totalTopics ?? 0} sub={`${categories.length || 6} core tracks`} tone="primary" />
           </SlitRiseCard>
           <SlitRiseCard delay={0.06}>
             <StatCard icon={CheckCircle2} label="Completed" value={dashboard?.completedCount ?? 0} sub={`${dashboard?.completionPercent ?? 0}% complete`} tone="success" />
@@ -142,7 +142,7 @@ const KnowledgeHubPage = () => {
             <StatCard icon={Bookmark} label="Bookmarked" value={dashboard?.bookmarkedCount ?? 0} sub="saved for revision" tone="info" />
           </SlitRiseCard>
           <SlitRiseCard delay={0.12}>
-            <StatCard icon={Award} label="Mastery Tracks" value={categories.length} sub="Languages, CS, Web, AI" tone="warning" />
+            <StatCard icon={Award} label="Mastery Tracks" value={categories.length} sub="CS, Web, AI, SD & Prep" tone="warning" />
           </SlitRiseCard>
         </div>
 

@@ -22,6 +22,8 @@ import {
   ExternalLink,
   RefreshCw,
   Trash2,
+  Plus,
+  Pencil,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -46,6 +48,7 @@ import {
 } from '@/components/ui/primitives';
 import { EmptyState, LoadingState } from '@/components/ui/StateViews';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import AdminKnowledgeEditor from '@/components/admin/AdminKnowledgeEditor';
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 
@@ -398,7 +401,11 @@ export const AdminContentPanel = ({
   search,
   onSearchChange,
   onTogglePublish,
+  onRefresh,
 }) => {
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingTopicId, setEditingTopicId] = useState(null);
+
   const TYPES = [
     { key: 'problems', label: 'Coding Problems' },
     { key: 'aptitude', label: 'Aptitude Questions' },
@@ -421,13 +428,27 @@ export const AdminContentPanel = ({
             </Button>
           ))}
         </div>
-        {contentType === 'companies' && (
-          <Link to="/companies/admin">
-            <Button variant="soft" size="sm">
-              Full Company Editor <ExternalLink size={13} />
+        <div className="flex items-center gap-2">
+          {contentType === 'knowledge' && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setEditingTopicId(null);
+                setEditorOpen(true);
+              }}
+            >
+              <Plus size={13} /> New Topic
             </Button>
-          </Link>
-        )}
+          )}
+          {contentType === 'companies' && (
+            <Link to="/companies/admin">
+              <Button variant="soft" size="sm">
+                Full Company Editor <ExternalLink size={13} />
+              </Button>
+            </Link>
+          )}
+        </div>
       </div>
 
       <SearchBar value={search} onChange={onSearchChange} placeholder="Filter content by title or slug…" />
@@ -451,19 +472,41 @@ export const AdminContentPanel = ({
                 </div>
                 {item.preview && <p className="text-xs text-muted truncate max-w-2xl">{item.preview}</p>}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                className="shrink-0"
-                onClick={() => onTogglePublish(item._id, !item.isPublished)}
-              >
-                {item.isPublished ? <EyeOff size={13} /> : <Eye size={13} />}
-                {item.isPublished ? 'Unpublish' : 'Publish'}
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                {contentType === 'knowledge' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setEditingTopicId(item._id);
+                      setEditorOpen(true);
+                    }}
+                  >
+                    <Pencil size={13} />
+                    Edit
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => onTogglePublish(item._id, !item.isPublished)}
+                >
+                  {item.isPublished ? <EyeOff size={13} /> : <Eye size={13} />}
+                  {item.isPublished ? 'Unpublish' : 'Publish'}
+                </Button>
+              </div>
             </div>
           ))}
         </Card>
       )}
+
+      <AdminKnowledgeEditor
+        open={editorOpen}
+        topicId={editingTopicId}
+        onClose={() => setEditorOpen(false)}
+        onSaved={() => onRefresh?.()}
+      />
     </div>
   );
 };
