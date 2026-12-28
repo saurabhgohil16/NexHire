@@ -269,7 +269,7 @@ exports.evaluateCode = async ({ language, code, testCases = [], hideDetails = fa
             configured: false,
             status: 'unavailable',
             message:
-                'Code execution provider is not configured on this server. Set ONLINECOMPILER_API_KEY in backend/.env to enable sandboxed execution.',
+                'Live code execution is temporarily unavailable. You can still browse problems and save drafts, or try again shortly.',
         };
     }
 

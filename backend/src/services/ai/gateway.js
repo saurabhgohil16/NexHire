@@ -196,10 +196,10 @@ exports.generate = async ({
     if (candidates.length === 0) {
         const msg =
             policy === 'personal_only'
-                ? 'Personal API Key Only mode is active, but no usable personal API key is configured. Add one in Settings.'
+                ? 'Personal API Key Only mode is enabled. Please add a valid API key in Settings to continue.'
                 : policy === 'platform_only'
-                ? 'Platform API Key Only mode is active, but no platform AI provider is currently configured.'
-                : 'No AI provider API key is configured. Add a key in Settings or backend/.env.';
+                ? 'NexHire AI is temporarily unavailable. Please try again later or switch to your own API key in Settings.'
+                : 'AI features are currently unavailable. Add your personal API key in Settings to continue, or try again later.';
         throw new AIGatewayError(msg, { statusCode: 503, code: 'NO_CREDENTIALS' });
     }
 

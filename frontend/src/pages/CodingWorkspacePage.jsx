@@ -167,7 +167,7 @@ const CodingWorkspacePage = () => {
           status: 'unavailable',
           message:
             payload?.message ||
-            'Code execution provider is not configured on this server. Set ONLINECOMPILER_API_KEY in backend/.env.',
+            'Live code execution is temporarily unavailable. Please try again shortly.',
         });
       } else if (err.response?.status === 429) {
         setExecResult({
@@ -264,7 +264,7 @@ const CodingWorkspacePage = () => {
           <Card className="p-3.5 bg-warning-soft/60 border-warning/30 flex items-start gap-2.5">
             <AlertTriangle size={16} className="text-warning shrink-0 mt-0.5" />
             <p className="text-xs text-muted">
-              <strong className="text-foreground">Execution provider unconfigured:</strong> Run &amp; Submit will show a safe configuration-required state until <code className="font-mono text-foreground">JUDGE0_API_URL</code> is set in <code className="font-mono text-foreground">backend/.env</code>. Your code drafts are saved automatically in your browser.
+              <strong className="text-foreground">Live execution unavailable:</strong> Please try again shortly. Your code drafts are saved automatically in your browser.
             </p>
           </Card>
         )}

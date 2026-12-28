@@ -140,10 +140,10 @@ const CodingArenaPage = () => {
               <AlertTriangle size={18} className="text-warning shrink-0 mt-0.5" />
               <div className="text-sm">
                 <p className="font-semibold text-foreground">
-                  Sandboxed execution provider not configured
+                  Live code execution is temporarily unavailable
                 </p>
                 <p className="text-xs text-muted mt-0.5">
-                  You can browse problems, write code, and save drafts locally. To enable live Run &amp; Submit, configure <code className="font-mono text-foreground">ONLINECOMPILER_API_KEY</code> in <code className="font-mono text-foreground">backend/.env</code>.
+                  You can still browse all problems, write code, and save drafts. Please check back shortly for live Run &amp; Submit.
                 </p>
               </div>
             </Card>
