@@ -1,12 +1,7 @@
-import Navbar from './Navbar';
+import AppShell from './AppShell';
 
-const PageWrapper = ({ children }) => (
-  <div className="min-h-screen bg-gray-950">
-    <Navbar />
-    <main className="max-w-5xl mx-auto px-4 py-8">
-      {children}
-    </main>
-  </div>
+const PageWrapper = ({ children, fullWidth = false }) => (
+  <AppShell fullWidth={fullWidth}>{children}</AppShell>
 );
 
 export default PageWrapper;

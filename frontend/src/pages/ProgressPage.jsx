@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   TrendingUp,
   TrendingDown,
@@ -9,11 +9,18 @@ import {
   Layers,
   AlertTriangle,
   ChevronRight,
-  Loader2,
   BarChart2,
   Flame,
   Trophy,
-} from "lucide-react";
+  Code2,
+  Brain,
+  BookOpen,
+  FileText,
+  Building2,
+  Briefcase,
+  CheckCircle2,
+  Info,
+} from 'lucide-react';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -23,14 +30,33 @@ import {
   PointElement,
   Tooltip,
   Legend,
-  Filler,
-} from "chart.js";
-import { Bar, Line } from "react-chartjs-2";
-import axiosInstance from "../api/axiosInstance";
-import PageWrapper from "../components/layout/PageWrapper";
+} from 'chart.js';
+import { Bar, Line } from 'react-chartjs-2';
+import axiosInstance from '@/api/axiosInstance';
+import { useTheme } from '@/context/ThemeContext';
+import { useToast } from '@/components/ui/ToastProvider';
+import { useOptimisticMutation } from '@/hooks/useOptimisticMutation';
+import PageWrapper from '@/components/layout/PageWrapper';
+import {
+  Badge,
+  Button,
+  Card,
+  PageHeader,
+  ProgressBar,
+  ProgressRing,
+  SectionHeader,
+  StatCard,
+  Tabs,
+} from '@/components/ui/primitives';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/StateViews';
+import SlitRiseText from '@/components/ui/slit-rise-text';
+import SlitRiseCard from '@/components/ui/slit-rise-card';
+import {
+  RecommendationsPanel,
+  WeeklyPlanPanel,
+} from '@/components/analytics/AnalyticsPanels';
+import { cn } from '@/lib/utils';
 
-// Register Chart.js components we'll use
-// We only register what we need (tree-shaking compatible)
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -38,485 +64,764 @@ ChartJS.register(
   LineElement,
   PointElement,
   Tooltip,
-  Legend,
-  Filler
+  Legend
 );
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ProgressPage.jsx
-//
-// Detailed progress analytics for the user's interview performance.
-//
-// Data sources:
-//   GET /api/progress/dashboard → { topicsProgress[], streak, totalSessions }
-//   GET /api/progress/weakareas → { weakTopics[] }
-//
-// Both are fetched in parallel (Promise.all) for efficiency.
-//
-// What's displayed:
-//   1. Summary stats bar (total sessions, streak, avg score)
-//   2. Bar chart — avg score per topic (all attempted topics)
-//   3. Weak areas alert (topics with avg < 5)
-//   4. Per-subject breakdown cards (DSA, OS, DBMS, CN, OOP, HR)
-//      - Each shows attempted topics with score badges
-//      - Score trend arrow (up/down/flat based on scoreHistory)
-//      - Last practiced date
-//      - Confidence level badge
-//      - "Practice" button links to TopicSelectPage
-//
-// Chart.js is configured with the dark theme to match the app.
-// We pass options inline rather than a theme plugin for simplicity.
-// ─────────────────────────────────────────────────────────────────────────────
+const SUBJECTS = ['DSA', 'OS', 'DBMS', 'CN', 'OOP', 'HR'];
 
-// ── Subject grouping config ──
-// Used to organise topics_progress data into subject-level cards
-const SUBJECTS = ["DSA", "OS", "DBMS", "CN", "OOP", "HR"];
+const ANALYTICS_TABS = [
+  { value: 'overview', label: 'Overview & Readiness' },
+  { value: 'modules', label: 'Module Analytics' },
+  { value: 'recommendations', label: 'AI Recommendations' },
+  { value: 'planner', label: 'Weekly Planner' },
+];
 
-const SUBJECT_COLORS = {
-  DSA: "indigo",
-  OS: "emerald",
-  DBMS: "violet",
-  CN: "sky",
-  OOP: "amber",
-  HR: "pink",
-};
-
-// Tailwind color map (needed because Tailwind doesn't support dynamic class generation)
-const COLOR_CLASSES = {
-  indigo: { bg: "bg-indigo-500/10", text: "text-indigo-400", border: "border-indigo-500/30", dot: "bg-indigo-400" },
-  emerald: { bg: "bg-emerald-500/10", text: "text-emerald-400", border: "border-emerald-500/30", dot: "bg-emerald-400" },
-  violet: { bg: "bg-violet-500/10", text: "text-violet-400", border: "border-violet-500/30", dot: "bg-violet-400" },
-  sky: { bg: "bg-sky-500/10", text: "text-sky-400", border: "border-sky-500/30", dot: "bg-sky-400" },
-  amber: { bg: "bg-amber-500/10", text: "text-amber-400", border: "border-amber-500/30", dot: "bg-amber-400" },
-  pink: { bg: "bg-pink-500/10", text: "text-pink-400", border: "border-pink-500/30", dot: "bg-pink-400" },
-};
-
-// ── Score badge ──
 const ScoreBadge = ({ score }) => {
-  if (score === null || score === undefined || score === 0)
-    return <span className="text-xs text-slate-600">No sessions yet</span>;
-
-  const color =
-    score >= 8 ? "text-emerald-400" :
-    score >= 6 ? "text-indigo-400" :
-    score >= 4 ? "text-amber-400" :
-    "text-red-400";
-
-  return <span className={`text-sm font-semibold ${color}`}>{score.toFixed(1)}<span className="text-slate-600 text-xs">/10</span></span>;
+  if (!score) return <span className="text-xs text-subtle">No sessions</span>;
+  const variant =
+    score >= 8 ? 'success' : score >= 6 ? 'primary' : score >= 4 ? 'warning' : 'destructive';
+  return <Badge variant={variant}>{score.toFixed(1)}/10</Badge>;
 };
 
-// ── Score trend arrow ──
-// Compares last 2 scores in scoreHistory
 const TrendArrow = ({ scoreHistory = [] }) => {
-  if (scoreHistory.length < 2) return <Minus size={14} className="text-slate-600" />;
-
-  const last = scoreHistory[scoreHistory.length - 1]?.score;
-  const prev = scoreHistory[scoreHistory.length - 2]?.score;
-  const diff = last - prev;
-
-  if (diff > 0.5) return <TrendingUp size={14} className="text-emerald-400" />;
-  if (diff < -0.5) return <TrendingDown size={14} className="text-red-400" />;
-  return <Minus size={14} className="text-slate-500" />;
+  if (scoreHistory.length < 2) return <Minus size={14} className="text-subtle" />;
+  const diff =
+    (scoreHistory[scoreHistory.length - 1]?.score || 0) -
+    (scoreHistory[scoreHistory.length - 2]?.score || 0);
+  if (diff > 0.5) return <TrendingUp size={14} className="text-success" />;
+  if (diff < -0.5) return <TrendingDown size={14} className="text-destructive" />;
+  return <Minus size={14} className="text-subtle" />;
 };
 
-// ── Confidence level badge ──
-const ConfidenceBadge = ({ level }) => {
-  const map = {
-    "not-started": { label: "Not Started", classes: "text-slate-500 bg-slate-800" },
-    beginner: { label: "Beginner", classes: "text-amber-400 bg-amber-500/10" },
-    intermediate: { label: "Intermediate", classes: "text-indigo-400 bg-indigo-500/10" },
-    strong: { label: "Strong", classes: "text-emerald-400 bg-emerald-500/10" },
-  };
-  const config = map[level] || map["not-started"];
-
-  return (
-    <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${config.classes}`}>
-      {config.label}
-    </span>
-  );
+const CONFIDENCE_VARIANTS = {
+  'not-started': { label: 'Not Started', variant: 'neutral' },
+  beginner: { label: 'Beginner', variant: 'warning' },
+  intermediate: { label: 'Intermediate', variant: 'info' },
+  strong: { label: 'Strong', variant: 'success' },
 };
 
-// ── Topic row inside a subject card ──
-const TopicRow = ({ topic, onPractice }) => {
-  const lastDate = topic.lastPracticed
-    ? new Date(topic.lastPracticed).toLocaleDateString("en-IN", {
-        day: "numeric",
-        month: "short",
-      })
-    : null;
-
-  return (
-    <div className="flex items-center justify-between py-2.5 border-b border-slate-800 last:border-0">
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="text-slate-200 text-sm truncate">{topic.topic}</span>
-          <TrendArrow scoreHistory={topic.scoreHistory} />
-        </div>
-        <div className="flex items-center gap-2 mt-0.5">
-          <ConfidenceBadge level={topic.confidenceLevel} />
-          {lastDate && (
-            <span className="text-xs text-slate-600 flex items-center gap-1">
-              <Calendar size={10} />
-              {lastDate}
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="flex items-center gap-3 ml-3">
-        <ScoreBadge score={topic.averageScore} />
-        <button
-          onClick={() => onPractice(topic)}
-          className="text-xs text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10 px-2 py-1 rounded-lg transition-colors flex items-center gap-1"
-        >
-          Practice <ChevronRight size={12} />
-        </button>
-      </div>
-    </div>
-  );
-};
-
-// ── Subject card ──
 const SubjectCard = ({ subject, topics, onPractice }) => {
-  const [expanded, setExpanded] = useState(true);
-  const colorKey = SUBJECT_COLORS[subject] || "indigo";
-  const colors = COLOR_CLASSES[colorKey];
-
-  // Topics that have been practiced at least once
+  const [expanded, setExpanded] = useState(false);
   const practiced = topics.filter((t) => t.totalSessionsCompleted > 0);
   const avgScore = practiced.length
     ? practiced.reduce((s, t) => s + t.averageScore, 0) / practiced.length
     : 0;
 
   return (
-    <div className={`rounded-xl border ${colors.border} overflow-hidden`}>
-      {/* Subject header */}
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className={`w-full flex items-center justify-between px-4 py-3 ${colors.bg} hover:brightness-110 transition-all`}
-      >
-        <div className="flex items-center gap-3">
-          <span className={`w-2 h-2 rounded-full ${colors.dot}`} />
-          <span className={`font-semibold text-sm ${colors.text}`}>{subject}</span>
-          <span className="text-xs text-slate-500">
-            {practiced.length}/{topics.length} topics
-          </span>
-        </div>
-        <div className="flex items-center gap-3">
-          {avgScore > 0 && <ScoreBadge score={avgScore} />}
-          <ChevronRight
-            size={14}
-            className={`text-slate-500 transition-transform ${expanded ? "rotate-90" : ""}`}
-          />
-        </div>
-      </button>
+    <SlitRiseCard>
+      <Card className="overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full flex items-center justify-between px-5 py-4 bg-surface hover:bg-surface-muted/60 transition-colors"
+        >
+          <div className="flex items-center gap-3">
+            <span className="font-display font-bold text-sm text-foreground">{subject}</span>
+            <Badge variant="neutral">
+              {practiced.length}/{topics.length} practiced
+            </Badge>
+          </div>
+          <div className="flex items-center gap-3">
+            {avgScore > 0 && <ScoreBadge score={avgScore} />}
+            <ChevronRight
+              size={15}
+              className={cn('text-subtle transition-transform', expanded && 'rotate-90')}
+            />
+          </div>
+        </button>
 
-      {/* Topic list */}
-      {expanded && (
-        <div className="px-4 bg-slate-900/50">
-          {topics.length === 0 ? (
-            <p className="text-xs text-slate-600 py-4 text-center">
-              No topics tracked yet. Start an interview!
-            </p>
-          ) : (
-            topics.map((t) => (
-              <TopicRow key={t.topic} topic={t} onPractice={onPractice} />
-            ))
-          )}
-        </div>
-      )}
-    </div>
+        {expanded && (
+          <div className="border-t border-border px-5 divide-y divide-border">
+            {topics.length === 0 ? (
+              <p className="text-xs text-subtle py-5 text-center">
+                No topics practiced in {subject} yet.
+              </p>
+            ) : (
+              topics.map((topic) => {
+                const conf =
+                  CONFIDENCE_VARIANTS[topic.confidenceLevel] ||
+                  CONFIDENCE_VARIANTS['not-started'];
+                const lastDate = topic.lastPracticed
+                  ? new Date(topic.lastPracticed).toLocaleDateString('en-IN', {
+                      day: 'numeric',
+                      month: 'short',
+                    })
+                  : null;
+                return (
+                  <div
+                    key={topic.topic}
+                    className="flex items-center justify-between gap-3 py-3.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-foreground truncate">
+                          {topic.topic}
+                        </span>
+                        <TrendArrow scoreHistory={topic.scoreHistory} />
+                      </div>
+                      <div className="flex items-center gap-2 mt-1 flex-wrap">
+                        <Badge variant={conf.variant}>{conf.label}</Badge>
+                        {lastDate && (
+                          <span className="text-xs text-subtle inline-flex items-center gap-1">
+                            <Calendar size={11} />
+                            {lastDate}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <ScoreBadge score={topic.averageScore} />
+                      <Button variant="ghost" size="sm" onClick={() => onPractice(topic)}>
+                        Practice
+                        <ChevronRight size={13} />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </Card>
+    </SlitRiseCard>
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
 const ProgressPage = () => {
   const navigate = useNavigate();
+  const { isDark } = useTheme();
+  const { showToast } = useToast();
+  const optimistic = useOptimisticMutation();
 
+  const [tab, setTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [dashboardData, setDashboardData] = useState(null);
-  const [weakAreas, setWeakAreas] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
 
-  // ── Fetch progress data ──
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
+  const [recData, setRecData] = useState(null);
+  const [recLoading, setRecLoading] = useState(false);
+  const [recError, setRecError] = useState(null);
 
-        // Fetch both endpoints in parallel for efficiency
-        const [dashRes, weakRes] = await Promise.all([
-          axiosInstance.get("/progress/dashboard"),
-          axiosInstance.get("/progress/weakareas"),
-        ]);
+  const [weeklyPlan, setWeeklyPlan] = useState(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [planGenerating, setPlanGenerating] = useState(false);
+  const updatingIndex = null;
 
-        setDashboardData(dashRes.data);
-        setWeakAreas(weakRes.data.weakTopics || []);
-      } catch (err) {
-        setError(err.response?.data?.message || "Failed to load progress data.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchData();
+  const fetchOverview = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      const res = await axiosInstance.get('/analytics/overview');
+      setAnalytics(res.data);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load analytics overview.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // ── Practice button handler ──
-  const handlePractice = (topic) => {
-    navigate("/topics", {
-      state: { preselect: { topic: topic.topic, subject: topic.subject } },
+  const fetchRecommendations = useCallback(async () => {
+    try {
+      setRecLoading(true);
+      setRecError(null);
+      const res = await axiosInstance.get('/analytics/recommendations');
+      setRecData(res.data);
+    } catch (err) {
+      setRecError(err.response?.data?.message || 'Failed to fetch recommendations.');
+    } finally {
+      setRecLoading(false);
+    }
+  }, []);
+
+  const fetchWeeklyPlan = useCallback(async () => {
+    try {
+      setPlanLoading(true);
+      const res = await axiosInstance.get('/analytics/weekly-plan');
+      setWeeklyPlan(res.data.plan || null);
+    } catch {
+      // Leave null silently; user can generate a plan
+    } finally {
+      setPlanLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchOverview();
+  }, [fetchOverview]);
+
+  useEffect(() => {
+    if (tab === 'recommendations' && !recData && !recLoading) {
+      fetchRecommendations();
+    }
+    if (tab === 'planner' && !weeklyPlan && !planLoading) {
+      fetchWeeklyPlan();
+    }
+  }, [tab, recData, recLoading, fetchRecommendations, weeklyPlan, planLoading, fetchWeeklyPlan]);
+
+  const handleGeneratePlan = async () => {
+    try {
+      setPlanGenerating(true);
+      const res = await axiosInstance.post('/analytics/weekly-plan/generate');
+      setWeeklyPlan(res.data.plan);
+      showToast('Weekly preparation plan generated.', 'success');
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to generate weekly plan.', 'error');
+    } finally {
+      setPlanGenerating(false);
+    }
+  };
+
+  const handleToggleTask = (taskIndex, completed) => {
+    if (!weeklyPlan?.tasks?.[taskIndex]) return;
+
+    optimistic.execute({
+      key: `weekly-task:${weeklyPlan.weekStart}:${taskIndex}`,
+      applyOptimistic: () => {
+        const prevPlan = weeklyPlan;
+        const nextTasks = weeklyPlan.tasks.map((t, i) =>
+          i === taskIndex ? { ...t, completed } : t
+        );
+        setWeeklyPlan({ ...weeklyPlan, tasks: nextTasks });
+        return prevPlan;
+      },
+      request: () =>
+        axiosInstance.patch(`/analytics/weekly-plan/tasks/${taskIndex}`, {
+          completed,
+          weekStart: weeklyPlan?.weekStart,
+        }),
+      onConfirm: (res) => {
+        if (res.data?.plan) {
+          setWeeklyPlan(res.data.plan);
+        }
+        // Refresh server-derived overview analytics silently after confirmation
+        axiosInstance
+          .get('/analytics/overview')
+          .then((overviewRes) => setAnalytics(overviewRes.data))
+          .catch(() => {});
+      },
+      onRollback: (prevPlan) => {
+        setWeeklyPlan(prevPlan);
+      },
+      onError: (info, retryFn) => {
+        showToast(
+          info.message,
+          'error',
+          5000,
+          info.retryable ? { label: 'Retry', onClick: retryFn } : null
+        );
+      },
     });
   };
 
-  // ── Group topics by subject ──
-  const topicsBySubject = SUBJECTS.reduce((acc, subj) => {
-    acc[subj] = (dashboardData?.topicsProgress || []).filter(
-      (t) => t.subject === subj
+  const handlePractice = (topic) => {
+    navigate('/interview', { state: { topic: topic.topic, subject: topic.subject } });
+  };
+
+  if (loading) {
+    return (
+      <PageWrapper>
+        <LoadingState message="Aggregating your NexHire analytics…" />
+      </PageWrapper>
     );
+  }
+
+  if (error || !analytics) {
+    return (
+      <PageWrapper>
+        <ErrorState message={error || 'Unable to load analytics.'} onRetry={fetchOverview} />
+      </PageWrapper>
+    );
+  }
+
+  const { readiness, activity, modules, strengths = [], weaknesses = [], topicsProgress = [] } = analytics;
+  const practicedTopics = topicsProgress.filter((t) => t.totalSessionsCompleted > 0);
+  const topicsBySubject = SUBJECTS.reduce((acc, subj) => {
+    acc[subj] = topicsProgress.filter((t) => t.subject === subj);
     return acc;
   }, {});
 
-  // ── Build Bar chart data ──
-  // Only include topics that have at least 1 session
-  const practicedTopics = (dashboardData?.topicsProgress || []).filter(
-    (t) => t.totalSessionsCompleted > 0
-  );
+  const gridColor = isDark ? 'rgba(51, 65, 85, 0.35)' : 'rgba(226, 232, 240, 0.9)';
+  const tickColor = isDark ? '#94A3B8' : '#64748B';
+  const baseTooltip = {
+    backgroundColor: isDark ? '#161A23' : '#0F172A',
+    titleColor: '#F8FAFC',
+    bodyColor: '#CBD5E1',
+    padding: 10,
+    cornerRadius: 10,
+  };
 
-  const barChartData = {
-    labels: practicedTopics.map((t) =>
-      t.topic.length > 14 ? t.topic.slice(0, 14) + "…" : t.topic
-    ),
+  const dailyChartData = {
+    labels: (activity?.daily || []).map((d) => d.label),
     datasets: [
       {
-        label: "Avg Score",
-        data: practicedTopics.map((t) => parseFloat(t.averageScore.toFixed(1))),
-        backgroundColor: practicedTopics.map((t) => {
-          const s = t.averageScore;
-          if (s >= 8) return "rgba(52, 211, 153, 0.7)";  // emerald
-          if (s >= 6) return "rgba(99, 102, 241, 0.7)";   // indigo
-          if (s >= 4) return "rgba(251, 191, 36, 0.7)";   // amber
-          return "rgba(248, 113, 113, 0.7)";               // red
-        }),
+        label: 'Actions',
+        data: (activity?.daily || []).map((d) => d.total),
+        backgroundColor: isDark ? 'rgba(74, 222, 128, 0.88)' : 'rgba(21, 128, 61, 0.88)',
         borderRadius: 6,
         borderSkipped: false,
       },
     ],
   };
 
-  const barChartOptions = {
+  const dailyChartOptions = {
     responsive: true,
     maintainAspectRatio: false,
-    plugins: {
-      legend: { display: false },
-      tooltip: {
-        backgroundColor: "#1e293b",
-        titleColor: "#94a3b8",
-        bodyColor: "#e2e8f0",
-        borderColor: "#334155",
-        borderWidth: 1,
-        callbacks: {
-          label: (ctx) => ` Score: ${ctx.parsed.y}/10`,
-        },
-      },
-    },
+    plugins: { legend: { display: false }, tooltip: baseTooltip },
     scales: {
-      x: {
-        grid: { color: "rgba(51, 65, 85, 0.4)" },
-        ticks: { color: "#64748b", font: { size: 11 } },
-      },
+      x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 10 } } },
       y: {
-        min: 0,
-        max: 10,
-        grid: { color: "rgba(51, 65, 85, 0.4)" },
-        ticks: {
-          color: "#64748b",
-          font: { size: 11 },
-          stepSize: 2,
-        },
+        beginAtZero: true,
+        ticks: { color: tickColor, font: { size: 11 }, stepSize: 1 },
+        grid: { color: gridColor },
       },
     },
   };
 
-  // ─── RENDER ───────────────────────────────────────────────────────────────
+  const interviewTrendData = {
+    labels: (modules.interviews.trend || []).map((p) => p.label),
+    datasets: [
+      {
+        label: 'Interview Score (/10)',
+        data: (modules.interviews.trend || []).map((p) => p.score),
+        borderColor: isDark ? '#4ADE80' : '#15803D',
+        backgroundColor: isDark ? 'rgba(74, 222, 128, 0.16)' : 'rgba(21, 128, 61, 0.12)',
+        tension: 0.3,
+        pointRadius: 4,
+      },
+    ],
+  };
 
-  if (loading) {
-    return (
-      <PageWrapper>
-        <div className="flex items-center justify-center min-h-[60vh] gap-3 text-slate-400">
-          <Loader2 size={20} className="animate-spin text-indigo-400" />
-          <span>Loading your progress…</span>
-        </div>
-      </PageWrapper>
-    );
-  }
+  const interviewTrendOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: baseTooltip },
+    scales: {
+      x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+      y: { min: 0, max: 10, ticks: { color: tickColor, stepSize: 2 }, grid: { color: gridColor } },
+    },
+  };
 
-  if (error) {
-    return (
-      <PageWrapper>
-        <div className="max-w-xl mx-auto px-4 py-8 text-center">
-          <AlertTriangle size={32} className="text-red-400 mx-auto mb-3" />
-          <p className="text-slate-300 font-medium">{error}</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="mt-4 text-sm text-indigo-400 hover:text-indigo-300"
-          >
-            Try again
-          </button>
-        </div>
-      </PageWrapper>
-    );
-  }
-
-  const { streak = 0, totalSessions = 0 } = dashboardData || {};
-  const overallAvg = practicedTopics.length
-    ? (practicedTopics.reduce((s, t) => s + t.averageScore, 0) / practicedTopics.length).toFixed(1)
-    : 0;
+  const topicBarData = {
+    labels: practicedTopics.map((t) =>
+      t.topic.length > 16 ? `${t.topic.slice(0, 14)}…` : t.topic
+    ),
+    datasets: [
+      {
+        label: 'Avg Score',
+        data: practicedTopics.map((t) => Number(t.averageScore.toFixed(1))),
+        backgroundColor: practicedTopics.map((t) => {
+          const s = t.averageScore;
+          if (s >= 8) return isDark ? 'rgba(74, 222, 128, 0.9)' : 'rgba(21, 128, 61, 0.88)';
+          if (s >= 6) return isDark ? 'rgba(134, 239, 172, 0.85)' : 'rgba(34, 197, 94, 0.82)';
+          if (s >= 4) return isDark ? 'rgba(250, 204, 21, 0.88)' : 'rgba(161, 98, 7, 0.85)';
+          return isDark ? 'rgba(248, 113, 113, 0.88)' : 'rgba(185, 28, 28, 0.85)';
+        }),
+        borderRadius: 8,
+        borderSkipped: false,
+      },
+    ],
+  };
 
   return (
     <PageWrapper>
-      <div className="max-w-3xl mx-auto px-4 py-6 space-y-8">
+      <div className="space-y-6">
+        <PageHeader
+          title={
+            <SlitRiseText
+              as="span"
+              text="Student Progress Analytics"
+              trigger="mount"
+              staggerDuration={0.016}
+            />
+          }
+          description="Unified preparation readiness, real cross-module metrics, AI recommendations, and your weekly plan."
+          action={
+            <Tabs items={ANALYTICS_TABS} value={tab} onChange={setTab} className="overflow-x-auto max-w-full" />
+          }
+        />
 
-        {/* ── Page Header ── */}
-        <div>
-          <h1 className="text-2xl font-bold text-white">Your Progress</h1>
-          <p className="text-slate-400 text-sm mt-1">
-            Track your performance across all interview topics
-          </p>
-        </div>
+        {tab === 'overview' && (
+          <div className="space-y-6">
+            {/* Readiness Hero Card */}
+            <SlitRiseCard>
+              <Card className="p-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                  <div className="lg:col-span-4 flex flex-col sm:flex-row items-center gap-5">
+                    <ProgressRing
+                      score={readiness.overallScore}
+                      max={100}
+                      size={112}
+                      strokeWidth={9}
+                      label={`${Math.round(readiness.overallScore)}`}
+                    />
+                    <div className="text-center sm:text-left space-y-1.5">
+                      <Badge variant={readiness.insufficientData ? 'neutral' : 'primary'}>
+                        {readiness.activeModules}/{readiness.totalModules} modules active
+                      </Badge>
+                      <h2 className="font-display text-xl font-bold text-foreground">
+                        Preparation Readiness
+                      </h2>
+                      <p className="text-xs text-muted leading-relaxed">
+                        {readiness.insufficientData
+                          ? 'No recorded activity yet. Complete an interview, coding problem, or aptitude test to start tracking.'
+                          : `Weighted total: ${readiness.overallScore}/100 (active modules avg: ${readiness.activeOnlyScore}/100).`}
+                      </p>
+                    </div>
+                  </div>
 
-        {/* ── Summary Stats ── */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="flex items-center justify-center gap-1.5 mb-1">
-              <BarChart2 size={14} className="text-indigo-400" />
-              <span className="text-xs text-slate-400 uppercase tracking-wider">Sessions</span>
-            </div>
-            <p className="text-2xl font-bold text-white">{totalSessions}</p>
-          </div>
-
-          <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="flex items-center justify-center gap-1.5 mb-1">
-              <Flame size={14} className="text-amber-400" />
-              <span className="text-xs text-slate-400 uppercase tracking-wider">Streak</span>
-            </div>
-            <p className="text-2xl font-bold text-amber-400">{streak}
-              <span className="text-slate-500 text-sm font-normal"> days</span>
-            </p>
-          </div>
-
-          <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="flex items-center justify-center gap-1.5 mb-1">
-              <Trophy size={14} className="text-emerald-400" />
-              <span className="text-xs text-slate-400 uppercase tracking-wider">Avg Score</span>
-            </div>
-            <p className="text-2xl font-bold text-emerald-400">{overallAvg}
-              <span className="text-slate-500 text-sm font-normal">/10</span>
-            </p>
-          </div>
-        </div>
-
-        {/* ── Weak Areas Alert ── */}
-        {weakAreas.length > 0 && (
-          <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4">
-            <div className="flex items-center gap-2 mb-3">
-              <AlertTriangle size={16} className="text-amber-400" />
-              <h2 className="text-sm font-semibold text-amber-300">Focus Needed</h2>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {weakAreas.map((t) => (
-                <button
-                  key={t.topic}
-                  onClick={() => handlePractice(t)}
-                  className="text-xs px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-full hover:bg-amber-500/20 transition-colors flex items-center gap-1.5"
-                >
-                  {t.topic}
-                  <span className="text-amber-500">·</span>
-                  {t.averageScore.toFixed(1)}
-                  <ChevronRight size={11} />
-                </button>
-              ))}
-            </div>
-            <p className="text-xs text-amber-400/60 mt-2">
-              These topics have an avg score below 5. Click to practice them.
-            </p>
-          </div>
-        )}
-
-        {/* ── Bar Chart: Score by Topic ── */}
-        {practicedTopics.length > 0 ? (
-          <div className="bg-slate-800/60 border border-slate-700 rounded-xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <Layers size={16} className="text-indigo-400" />
-              <h2 className="text-sm font-semibold text-slate-200">
-                Average Score by Topic
-              </h2>
-            </div>
-            <div style={{ height: Math.max(180, practicedTopics.length * 28) }}>
-              <Bar data={barChartData} options={barChartOptions} />
-            </div>
-            {/* Score legend */}
-            <div className="flex items-center justify-end gap-4 mt-3 flex-wrap">
-              {[
-                { color: "bg-emerald-400", label: "Excellent (8-10)" },
-                { color: "bg-indigo-400", label: "Good (6-7)" },
-                { color: "bg-amber-400", label: "Average (4-5)" },
-                { color: "bg-red-400", label: "Needs Work (<4)" },
-              ].map(({ color, label }) => (
-                <div key={label} className="flex items-center gap-1.5">
-                  <span className={`w-2.5 h-2.5 rounded-sm ${color} opacity-70`} />
-                  <span className="text-xs text-slate-500">{label}</span>
+                  <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5">
+                    {(readiness.categories || []).map((cat) => (
+                      <div key={cat.key} className="space-y-1">
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <span className="font-medium text-foreground">
+                            {cat.label} <span className="text-subtle">({cat.weight}%)</span>
+                          </span>
+                          <span className="font-semibold tabular-nums text-foreground">
+                            {cat.hasData ? `${cat.contribution}/${cat.weight}` : '—'}
+                          </span>
+                        </div>
+                        <ProgressBar value={cat.score ?? 0} max={100} />
+                        <p className="text-[11px] text-subtle truncate">{cat.basis}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              ))}
+
+                <div className="mt-5 pt-4 border-t border-border flex items-start gap-2 text-xs text-subtle">
+                  <Info size={14} className="shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-muted">Methodology:</strong> {readiness.methodology}{' '}
+                    {readiness.disclaimer}
+                  </span>
+                </div>
+              </Card>
+            </SlitRiseCard>
+
+            {/* Cross-Module KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <SlitRiseCard delay={0.02}>
+                <StatCard
+                  icon={Flame}
+                  label="Current Streak"
+                  value={`${activity.streak}d`}
+                  sub={`${activity.totalActionsLast30Days} actions in 30d`}
+                  tone="warning"
+                />
+              </SlitRiseCard>
+              <SlitRiseCard delay={0.04}>
+                <StatCard
+                  icon={Trophy}
+                  label="Interviews"
+                  value={modules.interviews.completed}
+                  sub={
+                    modules.interviews.completed > 0
+                      ? `Avg ${modules.interviews.averageScore}/10`
+                      : 'None completed'
+                  }
+                  tone="primary"
+                />
+              </SlitRiseCard>
+              <SlitRiseCard delay={0.06}>
+                <StatCard
+                  icon={Code2}
+                  label="Coding Solved"
+                  value={`${modules.coding.solved}/${modules.coding.totalProblems}`}
+                  sub={`${modules.coding.accuracyPercent}% accuracy`}
+                  tone="success"
+                />
+              </SlitRiseCard>
+              <SlitRiseCard delay={0.08}>
+                <StatCard
+                  icon={Briefcase}
+                  label="Applications"
+                  value={modules.placementTracker.totalApplications}
+                  sub={`${modules.placementTracker.activeApplications} active`}
+                  tone="info"
+                />
+              </SlitRiseCard>
             </div>
-          </div>
-        ) : (
-          <div className="bg-slate-800/40 border border-slate-700 rounded-xl p-8 text-center">
-            <Target size={32} className="text-slate-600 mx-auto mb-3" />
-            <p className="text-slate-400 text-sm font-medium">No sessions yet</p>
-            <p className="text-slate-600 text-xs mt-1">
-              Complete an interview to see your progress chart here
-            </p>
-            <button
-              onClick={() => navigate("/topics")}
-              className="mt-4 text-sm text-indigo-400 hover:text-indigo-300 flex items-center gap-1 mx-auto"
-            >
-              Start your first interview <ChevronRight size={14} />
-            </button>
+
+            {/* 14-Day Activity Chart */}
+            <SlitRiseCard>
+              <Card className="p-6">
+                <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <BarChart2 size={16} className="text-primary" />
+                    <SectionHeader
+                      title="14-Day Activity Trend"
+                      description="Combined sessions, submissions, aptitude tests, learning, resumes, and applications"
+                    />
+                  </div>
+                  <Badge variant="neutral">{activity.activeDaysCount} total active days</Badge>
+                </div>
+                {activity.daily.some((d) => d.total > 0) ? (
+                  <div className="h-56">
+                    <Bar data={dailyChartData} options={dailyChartOptions} />
+                  </div>
+                ) : (
+                  <EmptyState
+                    icon={Target}
+                    title="No activity in the last 14 days"
+                    description="Start practicing in any module to see your daily consistency chart."
+                    action={
+                      <Button size="sm" onClick={() => navigate('/topics')}>
+                        Start a Session
+                      </Button>
+                    }
+                  />
+                )}
+              </Card>
+            </SlitRiseCard>
+
+            {/* Strengths & Weaknesses */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <SlitRiseCard>
+                <Card className="p-5 h-full space-y-3">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={16} className="text-success" />
+                    <h3 className="font-display font-semibold text-sm text-foreground">Strengths</h3>
+                  </div>
+                  {strengths.length === 0 ? (
+                    <p className="text-xs text-muted">
+                      Complete interviews (7.5+/10) or aptitude sets (75%+) to surface your verified strengths.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {strengths.map((s, i) => (
+                        <div
+                          key={`${s.topic}-${i}`}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-success-soft/40 border border-success/20"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">{s.topic}</p>
+                            <p className="text-[11px] text-muted">{s.source} • {s.detail}</p>
+                          </div>
+                          <Badge variant="success">{s.metric}</Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </SlitRiseCard>
+
+              <SlitRiseCard>
+                <Card className="p-5 h-full space-y-3">
+                  <div className="flex items-center gap-2">
+                    <AlertTriangle size={16} className="text-warning" />
+                    <h3 className="font-display font-semibold text-sm text-foreground">Focus Areas</h3>
+                  </div>
+                  {weaknesses.length === 0 ? (
+                    <p className="text-xs text-muted">
+                      No weak topics flagged yet from your recorded sessions, aptitude tests, or resume reports.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {weaknesses.map((w, i) => (
+                        <button
+                          key={`${w.topic}-${i}`}
+                          type="button"
+                          onClick={() => navigate(w.targetRoute || '/progress')}
+                          className="w-full text-left flex items-center justify-between gap-2 p-2.5 rounded-xl bg-warning-soft/40 border border-warning/25 hover:border-warning transition-colors"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">{w.topic}</p>
+                            <p className="text-[11px] text-muted">{w.source} • {w.detail}</p>
+                          </div>
+                          <Badge variant="warning">{w.metric}</Badge>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              </SlitRiseCard>
+            </div>
           </div>
         )}
 
-        {/* ── Per-Subject Cards ── */}
-        <div>
-          <div className="flex items-center gap-2 mb-4">
-            <Target size={16} className="text-slate-400" />
-            <h2 className="text-sm font-semibold text-slate-200 uppercase tracking-wider">
-              By Subject
-            </h2>
-          </div>
-          <div className="space-y-3">
-            {SUBJECTS.map((subject) => (
-              <SubjectCard
-                key={subject}
-                subject={subject}
-                topics={topicsBySubject[subject]}
-                onPractice={handlePractice}
-              />
-            ))}
-          </div>
-        </div>
+        {tab === 'modules' && (
+          <div className="space-y-6">
+            {/* Compact Module Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-primary">
+                  <Brain size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Aptitude</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.aptitude.averageAccuracy}%
+                </p>
+                <p className="text-xs text-muted">
+                  {modules.aptitude.completedAttempts} completed test(s)
+                </p>
+                {modules.aptitude.categories.map((c) => (
+                  <div key={c.category} className="space-y-1 pt-1">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-muted truncate">{c.category}</span>
+                      <span className="font-medium text-foreground">{c.accuracy}%</span>
+                    </div>
+                    <ProgressBar value={c.accuracy} max={100} />
+                  </div>
+                ))}
+              </Card>
 
-        {/* ── Bottom CTA ── */}
-        <div className="pb-4 text-center">
-          <button
-            onClick={() => navigate("/topics")}
-            className="inline-flex items-center gap-2 px-6 py-3 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-medium transition-colors"
-          >
-            Practice a Topic
-            <ChevronRight size={16} />
-          </button>
-        </div>
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-success">
+                  <Code2 size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Coding Arena</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.coding.solved}/{modules.coding.totalProblems}
+                </p>
+                <p className="text-xs text-muted">
+                  {modules.coding.totalSubmissions} submissions • {modules.coding.accuracyPercent}% accepted
+                </p>
+                <div className="flex gap-2 flex-wrap pt-2">
+                  <Badge variant="success">Easy: {modules.coding.byDifficulty.easy}</Badge>
+                  <Badge variant="warning">Med: {modules.coding.byDifficulty.medium}</Badge>
+                  <Badge variant="destructive">Hard: {modules.coding.byDifficulty.hard}</Badge>
+                </div>
+              </Card>
 
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-info">
+                  <BookOpen size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Knowledge Hub</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.knowledgeHub.completionPercent}%
+                </p>
+                <p className="text-xs text-muted">
+                  {modules.knowledgeHub.completed}/{modules.knowledgeHub.totalTopics} completed •{' '}
+                  {modules.knowledgeHub.bookmarked} bookmarked
+                </p>
+                <ProgressBar value={modules.knowledgeHub.completionPercent} max={100} />
+              </Card>
+
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-primary">
+                  <FileText size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Resume Analyzer</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.resume.totalAnalyses > 0 ? `${modules.resume.latestScore}/100` : '—'}
+                </p>
+                <p className="text-xs text-muted">
+                  {modules.resume.totalAnalyses > 0
+                    ? `ATS ${modules.resume.latestAts}/100 • ${modules.resume.totalAnalyses} report(s)`
+                    : 'No resume analyzed yet'}
+                </p>
+              </Card>
+
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-warning">
+                  <Building2 size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Company Prep</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.companyPrep.savedCompanies}
+                </p>
+                <p className="text-xs text-muted">
+                  saved companies • {modules.companyPrep.practicedQuestions} Qs practiced
+                </p>
+              </Card>
+
+              <Card className="p-5 space-y-2">
+                <div className="flex items-center gap-2 text-info">
+                  <Briefcase size={16} />
+                  <span className="font-display font-semibold text-sm text-foreground">Placement Tracker</span>
+                </div>
+                <p className="text-2xl font-display font-bold tabular-nums text-foreground">
+                  {modules.placementTracker.offersReceived + modules.placementTracker.selectedCount}
+                </p>
+                <p className="text-xs text-muted">
+                  offers/selected • {modules.placementTracker.activeApplications} active •{' '}
+                  {modules.placementTracker.pendingReminders} reminders
+                </p>
+              </Card>
+            </div>
+
+            {/* Interview Score Trend */}
+            {modules.interviews.trend.length > 0 && (
+              <Card className="p-6">
+                <div className="flex items-center gap-2 mb-4">
+                  <TrendingUp size={16} className="text-primary" />
+                  <SectionHeader title="Interview Score Trend" />
+                </div>
+                <div className="h-56">
+                  <Line data={interviewTrendData} options={interviewTrendOptions} />
+                </div>
+              </Card>
+            )}
+
+            {/* Average Score by Interview Topic */}
+            <Card className="p-6">
+              <div className="flex items-center gap-2 mb-4">
+                <Layers size={16} className="text-primary" />
+                <SectionHeader title="Average Score by Interview Topic" />
+              </div>
+              {practicedTopics.length > 0 ? (
+                <div className="h-64">
+                  <Bar
+                    data={topicBarData}
+                    options={{
+                      responsive: true,
+                      maintainAspectRatio: false,
+                      plugins: { legend: { display: false }, tooltip: baseTooltip },
+                      scales: {
+                        x: { grid: { display: false }, ticks: { color: tickColor, font: { size: 11 } } },
+                        y: { min: 0, max: 10, ticks: { color: tickColor, stepSize: 2 }, grid: { color: gridColor } },
+                      },
+                    }}
+                  />
+                </div>
+              ) : (
+                <EmptyState
+                  icon={Target}
+                  title="No completed interviews yet"
+                  description="Complete an interview to populate your topic score chart."
+                  action={
+                    <Button size="sm" onClick={() => navigate('/topics')}>
+                      Start First Interview
+                    </Button>
+                  }
+                />
+              )}
+            </Card>
+
+            {/* Per-Subject Breakdown */}
+            <div className="space-y-3">
+              <SectionHeader title="Interview Breakdown by Subject" />
+              {SUBJECTS.map((subject) => (
+                <SubjectCard
+                  key={subject}
+                  subject={subject}
+                  topics={topicsBySubject[subject]}
+                  onPractice={handlePractice}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === 'recommendations' && (
+          <RecommendationsPanel
+            data={recData}
+            loading={recLoading}
+            error={recError}
+            onRefresh={fetchRecommendations}
+          />
+        )}
+
+        {tab === 'planner' && (
+          <WeeklyPlanPanel
+            plan={weeklyPlan}
+            loading={planLoading}
+            generating={planGenerating}
+            updatingIndex={updatingIndex}
+            onGenerate={handleGeneratePlan}
+            onToggleTask={handleToggleTask}
+          />
+        )}
       </div>
     </PageWrapper>
   );

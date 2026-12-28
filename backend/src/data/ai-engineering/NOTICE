@@ -1,0 +1,29 @@
+NexHire — AI Engineering Interview Question Bank Attribution Notice
+===================================================================
+
+Source Repository:
+  https://github.com/amitshekhariitbhu/ai-engineering-interview-questions
+
+Author / Maintainer:
+  Amit Shekhar (Founder, Outcome School)
+  https://outcomeschool.com
+
+Original Copyright:
+  Copyright (C) 2026 Outcome School
+
+License:
+  Licensed under the Apache License, Version 2.0 (see ./LICENSE).
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Modifications / Derivative Metadata by NexHire:
+  - The original README.md questions, category names, and external resource links
+    were parsed into structured JSON (ai-engineering-questions.json) for search,
+    filtering, bookmarking, and progress tracking inside NexHire.
+  - Exact question wording and reference URLs are preserved verbatim.
+  - No inline written answers were present in the source repository; NexHire sets
+    `answer: null` and labels each item as either `external_links_only` or
+    `question_only`. No missing answers were fabricated.
+  - `subcategory` and `difficulty` fields are heuristic classifications added by
+    NexHire (`difficultySource: "nexhire_inferred"`).
+  - Any future NexHire-generated explanations are stored separately under
+    `supplementaryExplanation` with `origin: "nexhire_generated"`.

@@ -1,19 +1,52 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Eye, EyeOff, Loader2 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
-import axiosInstance from '../api/axiosInstance';
+import { Loader2, Eye, EyeOff, ArrowRight } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
+import { useTheme } from '@/context/ThemeContext';
+import axiosInstance from '@/api/axiosInstance';
+import { BrandLogo } from '@/components/ui/BrandLogo';
+import ThemeRevealToggle from '@/components/ui/theme-reveal-toggle';
+import SlitRiseText from '@/components/ui/slit-rise-text';
+import SlitRiseCard from '@/components/ui/slit-rise-card';
+import RippleGridBackground from '@/components/ui/ripple-grid-background';
+import {
+  PasswordStrengthMeter,
+  VaultPadlock,
+  usePasswordChoreography,
+} from '@/components/password-strength/PasswordStrengthWidgets';
+import { suggestStrongPassword } from '@/components/password-strength/passwordStrength';
 
 const RegisterPage = () => {
   const navigate = useNavigate();
   const { login } = useAuth();
+  const { theme, setTheme } = useTheme();
+  const rootRef = useRef(null);
 
   const [formData, setFormData] = useState({
-    name: '', email: '', password: '', confirmPassword: ''
+    name: '',
+    email: '',
+    password: '',
+    confirmPassword: '',
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const { strength, specs } = usePasswordChoreography(rootRef, formData.password, {
+    theme,
+    accent: theme === 'dark' ? '#4ADE80' : '#15803D',
+  });
+
+  const handleSuggestPassword = () => {
+    const suggested = suggestStrongPassword();
+    setFormData((prev) => ({
+      ...prev,
+      password: suggested,
+      confirmPassword: suggested,
+    }));
+    setShowPassword(true);
+    setError('');
+  };
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -41,8 +74,26 @@ const RegisterPage = () => {
         email: formData.email,
         password: formData.password,
       });
-      login(res.data.user, res.data.token);
-      navigate('/onboarding'); // new users go to onboarding
+      // Offer browser password manager save dialog after account creation
+      try {
+        if (
+          typeof window !== 'undefined' &&
+          'PasswordCredential' in window &&
+          navigator.credentials?.store
+        ) {
+          const cred = new window.PasswordCredential({
+            id: formData.email.trim().toLowerCase(),
+            password: formData.password,
+            name: formData.name.trim(),
+          });
+          await navigator.credentials.store(cred);
+        }
+      } catch {
+        // non-blocking
+      }
+      localStorage.setItem('nexhire_remembered_email', formData.email.trim().toLowerCase());
+      login(res.data.user, res.data.token, true);
+      navigate('/onboarding');
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please try again.');
     } finally {
@@ -51,114 +102,196 @@ const RegisterPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-gray-950 flex items-center justify-center px-4">
-      <div className="w-full max-w-md">
+    <RippleGridBackground className="min-h-screen">
+      <div ref={rootRef} className="nh-psw min-h-screen grid lg:grid-cols-2">
+        {/* Left Brand Showcase — solid neumorphic panel with masked dot pattern & Vault Padlock */}
+        <div className="nh-neu-panel pointer-events-auto relative z-10 hidden overflow-hidden lg:flex flex-col justify-between p-12">
+          <div aria-hidden="true" className="nh-auth-dots" />
+          <Link
+            to="/"
+            aria-label="Go to NexHire landing page"
+            className="relative z-10 inline-flex self-start rounded-lg transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <BrandLogo size={34} />
+          </Link>
 
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <h1 className="text-4xl font-bold text-white">
-            Prep<span className="text-indigo-400">AI</span>
-          </h1>
-          <p className="text-gray-400 mt-2 text-sm">Start your placement preparation today</p>
+        <div className="relative z-10 flex flex-col items-center text-center space-y-4">
+          <VaultPadlock
+            size={128}
+            specs={specs}
+            password={formData.password}
+            strength={strength}
+          />
+          <div className="max-w-sm space-y-2 pt-2">
+            <SlitRiseText
+              as="h1"
+              text="Secure your NexHire workspace"
+              trigger="mount"
+              staggerDuration={0.016}
+              className="font-display text-2xl font-bold tracking-tight text-foreground"
+            />
+            <p className="text-sm text-muted leading-relaxed">
+              Your interview history, coding progress, and resume analyses stay protected in one account.
+            </p>
+          </div>
         </div>
 
-        {/* Card */}
-        <div className="bg-gray-900 border border-gray-800 rounded-2xl p-8 shadow-xl">
-          <h2 className="text-xl font-semibold text-white mb-6">Create your account</h2>
+        <p className="relative z-10 text-xs text-subtle">
+          NexHire — Prepare Smarter. Interview Better. Get Hired.
+        </p>
+      </div>
 
-          {/* Error Banner */}
-          {error && (
-            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-lg px-4 py-3 mb-5">
-              {error}
-            </div>
-          )}
+      {/* Right Auth Column */}
+      <div className="relative flex flex-col items-center justify-center p-6 sm:p-10">
+        <div className="absolute top-5 right-5 nh-neu-icon-btn">
+          <ThemeRevealToggle theme={theme} onThemeChange={setTheme} className="size-10 border-0 bg-transparent" iconClassName="size-[18px]" />
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {/* Full Name */}
-            <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Full name</label>
-              <input
-                type="text"
-                name="name"
-                value={formData.name}
-                onChange={handleChange}
-                required
-                placeholder="Mohammed Atif"
-                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-4 py-2.5 text-sm placeholder-gray-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-              />
-            </div>
-
-            {/* Email */}
-            <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Email address</label>
-              <input
-                type="email"
-                name="email"
-                value={formData.email}
-                onChange={handleChange}
-                required
-                placeholder="you@example.com"
-                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-4 py-2.5 text-sm placeholder-gray-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-              />
-            </div>
-
-            {/* Password */}
-            <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Password</label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  name="password"
-                  value={formData.password}
-                  onChange={handleChange}
-                  required
-                  placeholder="Min. 6 characters"
-                  className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-4 py-2.5 pr-10 text-sm placeholder-gray-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300 transition"
-                >
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </button>
-              </div>
-            </div>
-
-            {/* Confirm Password */}
-            <div>
-              <label className="block text-sm text-gray-400 mb-1.5">Confirm password</label>
-              <input
-                type="password"
-                name="confirmPassword"
-                value={formData.confirmPassword}
-                onChange={handleChange}
-                required
-                placeholder="Re-enter password"
-                className="w-full bg-gray-800 border border-gray-700 text-white rounded-lg px-4 py-2.5 text-sm placeholder-gray-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
-              />
-            </div>
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-800 disabled:cursor-not-allowed text-white font-medium rounded-lg py-2.5 text-sm transition flex items-center justify-center gap-2"
-            >
-              {loading && <Loader2 size={16} className="animate-spin" />}
-              {loading ? 'Creating account...' : 'Create account'}
-            </button>
-          </form>
-
-          <p className="text-center text-sm text-gray-500 mt-6">
-            Already have an account?{' '}
-            <Link to="/login" className="text-indigo-400 hover:text-indigo-300 transition">
-              Sign in
+        <div className="w-full max-w-md">
+          <div className="lg:hidden flex flex-col items-center text-center mb-8">
+            <Link to="/" aria-label="Go to NexHire landing page" className="inline-flex">
+              <BrandLogo size={36} />
             </Link>
-          </p>
+            <p className="text-xs text-muted mt-2">
+              Start your placement preparation today
+            </p>
+          </div>
+
+          <SlitRiseCard trigger="mount">
+            <div className="nh-neu-card p-7 sm:p-8">
+              <div className="mb-6">
+                <SlitRiseText
+                  as="h2"
+                  text="Create your account"
+                  trigger="mount"
+                  className="font-display text-2xl font-bold tracking-tight text-foreground"
+                />
+                <p className="text-sm text-muted mt-1">
+                  Get started with your AI mock interview coach
+                </p>
+              </div>
+
+              {error && (
+                <div className="nh-neu-error text-sm px-4 py-3 mb-5">
+                  {error}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} method="post" autoComplete="on" className="space-y-4">
+                <div>
+                  <label htmlFor="reg-name" className="block text-xs font-medium text-foreground mb-1.5">
+                    Full name
+                  </label>
+                  <input
+                    id="reg-name"
+                    type="text"
+                    name="name"
+                    autoComplete="name"
+                    value={formData.name}
+                    onChange={handleChange}
+                    required
+                    placeholder="Your full name"
+                    className="nh-neu-input w-full h-11 px-4 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="reg-email" className="block text-xs font-medium text-foreground mb-1.5">
+                    Email address
+                  </label>
+                  <input
+                    id="reg-email"
+                    type="email"
+                    name="email"
+                    autoComplete="email username"
+                    value={formData.email}
+                    onChange={handleChange}
+                    required
+                    placeholder="you@example.com"
+                    className="nh-neu-input w-full h-11 px-4 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="reg-password" className="block text-xs font-medium text-foreground mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="reg-password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete="new-password"
+                      value={formData.password}
+                      onChange={handleChange}
+                      required
+                      placeholder="Min. 6 characters"
+                      className="nh-neu-input w-full h-11 pl-4 pr-11 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-subtle hover:text-foreground transition-colors"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                  <PasswordStrengthMeter
+                    password={formData.password}
+                    strength={strength}
+                    onSuggest={handleSuggestPassword}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="reg-confirm" className="block text-xs font-medium text-foreground mb-1.5">
+                    Confirm password
+                  </label>
+                  <input
+                    id="reg-confirm"
+                    type="password"
+                    name="confirmPassword"
+                    autoComplete="new-password"
+                    value={formData.confirmPassword}
+                    onChange={handleChange}
+                    required
+                    placeholder="Re-enter password"
+                    className="nh-neu-input w-full h-11 px-4 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="nh-neu-btn w-full h-12 mt-2 inline-flex items-center justify-center gap-2 text-sm font-semibold disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+                      Creating account…
+                    </>
+                  ) : (
+                    <>
+                      Create account
+                      <ArrowRight size={15} />
+                    </>
+                  )}
+                </button>
+              </form>
+
+              <p className="text-center text-sm text-muted mt-6">
+                Already have an account?{' '}
+                <Link to="/login" className="text-primary font-medium hover:underline">
+                  Sign in
+                </Link>
+              </p>
+            </div>
+          </SlitRiseCard>
         </div>
       </div>
-    </div>
+      </div>
+    </RippleGridBackground>
   );
 };
 

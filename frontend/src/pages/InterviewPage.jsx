@@ -1,472 +1,564 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  Mic,
-  MicOff,
-  Send,
   Volume2,
   VolumeX,
   ChevronLeft,
-  Loader2,
   AlertCircle,
   MessageSquare,
   Clock,
-  Brain,
-} from "lucide-react";
-import useInterview, { SESSION_STATUS } from "../hooks/useInterview";
-import useSpeech from "../hooks/useSpeech";
-import PageWrapper from "../components/layout/PageWrapper";
+  Sparkles,
+  RotateCcw,
+} from 'lucide-react';
+import useInterview, { SESSION_STATUS } from '@/hooks/useInterview';
+import useSpeech from '@/hooks/useSpeech';
+import PageWrapper from '@/components/layout/PageWrapper';
+import ConfirmDialog from '@/components/ui/ConfirmDialog';
+import AIThinkingStatus from '@/components/interview/AIThinkingStatus';
+import {
+  Badge,
+  Card,
+  IconButton,
+  ProgressBar,
+} from '@/components/ui/primitives';
+import ThinkingModePromptBox from '@/components/ui/thinking-mode-prompt-box';
+import SlitRiseText from '@/components/ui/slit-rise-text';
+import SlitRiseCard from '@/components/ui/slit-rise-card';
+import { cn } from '@/lib/utils';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// InterviewPage.jsx
-//
-// The "interview room" — the core experience of the entire app.
-//
-// Page layout:
-//   ┌─────────────────────────────────────────────────────┐
-//   │  Navbar (topic name + question counter + timer)     │
-//   ├─────────────────────────────────────────────────────┤
-//   │  Conversation panel (scrollable chat-style feed)    │
-//   │    AI question bubble                               │
-//   │    User answer bubble                               │
-//   │    ... more exchanges ...                           │
-//   │    [current AI question with typing indicator]      │
-//   ├─────────────────────────────────────────────────────┤
-//   │  Input area                                         │
-//   │    [mic button] [text input] [send button]          │
-//   │    [live transcript display]                        │
-//   └─────────────────────────────────────────────────────┘
-//
-// How mic and text input coexist:
-//   - If STT is supported: mic button is primary. User clicks mic, speaks, clicks again.
-//   - Text input is always available as fallback (or for users who prefer typing).
-//   - If user types manually while mic is on, we stop the mic automatically.
-//   - Live transcript from mic fills the text area in real-time.
-//
-// Data flow for one Q&A cycle:
-//   1. AI question arrives (from startSession or submitAnswer response)
-//   2. speak(question) — TTS reads it aloud (if enabled)
-//   3. User clicks mic (or types) → transcript fills input
-//   4. User clicks Send → submitAnswer(answer)
-//   5. While awaiting response: show loading skeleton on AI side
-//   6. Response arrives → if question: show next Q, speak it
-//                       → if evaluation: navigate to /feedback with state
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ── Live timer component ──
-// Extracted because it has its own setInterval — isolating it prevents
-// the entire InterviewPage from re-rendering every second
-const SessionTimer = ({ startTime }) => {
-  const [elapsed, setElapsed] = useState(0);
+const SessionTimer = ({ baseSeconds = 0, sessionStartTime, onTick }) => {
+  const [elapsed, setElapsed] = useState(baseSeconds);
 
   useEffect(() => {
-    if (!startTime) return;
-    const interval = setInterval(() => {
-      setElapsed(Math.floor((Date.now() - startTime.getTime()) / 1000));
-    }, 1000);
+    if (!sessionStartTime) return undefined;
+    const update = () => {
+      const next =
+        Math.max(0, Number(baseSeconds) || 0) +
+        Math.max(0, Math.floor((Date.now() - sessionStartTime.getTime()) / 1000));
+      setElapsed(next);
+      onTick?.(next);
+    };
+    update();
+    const interval = setInterval(update, 1000);
     return () => clearInterval(interval);
-  }, [startTime]);
+  }, [baseSeconds, sessionStartTime, onTick]);
 
-  const mins = String(Math.floor(elapsed / 60)).padStart(2, "0");
-  const secs = String(elapsed % 60).padStart(2, "0");
+  const hours = Math.floor(elapsed / 3600);
+  const mins = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+  const secs = String(elapsed % 60).padStart(2, '0');
 
   return (
-    <span className="flex items-center gap-1 text-sm text-slate-400 font-mono">
-      <Clock size={13} />
-      {mins}:{secs}
+    <span className="inline-flex items-center gap-1.5 text-xs text-muted font-mono tabular-nums">
+      <Clock size={13} className="text-subtle" />
+      {hours > 0 ? `${hours}:${mins}:${secs}` : `${mins}:${secs}`}
     </span>
   );
 };
 
-// ── Chat bubble ──
-const ChatBubble = ({ role, text, isLoading }) => {
-  const isAI = role === "ai";
+/**
+ * Separates an AI turn's lead-in/feedback commentary from its actual question so
+ * students can spot the exact question immediately on a highlighted new line.
+ */
+function splitAiMessage(raw = '') {
+  const text = String(raw || '').trim();
+  if (!text) return { commentary: '', question: '' };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-start gap-3 mb-4">
-        <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center shrink-0 mt-1">
-          <Brain size={14} className="text-white" />
-        </div>
-        <div className="bg-slate-800 border border-slate-700 rounded-2xl rounded-tl-sm px-4 py-3 max-w-[80%]">
-          <div className="flex gap-1 items-center h-5">
-            {/* Typing indicator dots */}
-            <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce [animation-delay:0ms]" />
-            <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce [animation-delay:150ms]" />
-            <span className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce [animation-delay:300ms]" />
-          </div>
-        </div>
-      </div>
-    );
+  // Split by line breaks first when the question sits on its own paragraph
+  const qIndex = text.lastIndexOf('?');
+  if (qIndex === -1) return { commentary: text, question: '' };
+
+  const beforeQ = text.slice(0, qIndex + 1);
+  // Find start of the final question sentence
+  const boundaryMatch = Math.max(
+    beforeQ.lastIndexOf('\n'),
+    beforeQ.lastIndexOf('. '),
+    beforeQ.lastIndexOf('! ')
+  );
+
+  if (boundaryMatch <= 0) {
+    return { commentary: '', question: text };
   }
 
+  const sepLen = beforeQ[boundaryMatch] === '\n' ? 1 : 2;
+  const commentary = beforeQ.slice(0, boundaryMatch + (sepLen === 1 ? 0 : 1)).trim();
+  const question = text.slice(boundaryMatch + sepLen).trim();
+
+  return { commentary, question };
+}
+
+const ChatBubble = ({ role, text }) => {
+  const isAI = role === 'ai';
+  const parsed = isAI ? splitAiMessage(text) : { commentary: '', question: '' };
+
   return (
-    <div
-      className={`flex items-start gap-3 mb-4 ${isAI ? "" : "flex-row-reverse"}`}
+    <SlitRiseCard
+      trigger="mount"
+      y={12}
+      className={cn('flex items-start gap-3 mb-4', !isAI && 'flex-row-reverse')}
     >
-      {/* Avatar */}
       <div
-        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-1 text-xs font-bold ${
+        className={cn(
+          'w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 text-xs font-semibold',
           isAI
-            ? "bg-indigo-600 text-white"
-            : "bg-slate-600 text-slate-200"
-        }`}
+            ? 'bg-primary text-primary-foreground shadow-[0_6px_14px_-4px_rgb(var(--nh-primary)/0.45)]'
+            : 'neu-raised-sm text-foreground'
+        )}
       >
-        {isAI ? <Brain size={14} /> : "U"}
+        {isAI ? <Sparkles size={14} /> : 'You'}
       </div>
 
-      {/* Bubble */}
       <div
-        className={`px-4 py-3 rounded-2xl max-w-[80%] text-sm leading-relaxed ${
+        className={cn(
+          'px-5 py-3.5 rounded-2xl max-w-[88%] text-sm leading-relaxed whitespace-pre-wrap',
           isAI
-            ? "bg-slate-800 border border-slate-700 rounded-tl-sm text-slate-100"
-            : "bg-indigo-600 rounded-tr-sm text-white"
-        }`}
+            ? 'neu-raised rounded-tl-sm text-foreground'
+            : 'bg-primary text-primary-foreground rounded-tr-sm shadow-[0_8px_18px_-6px_rgb(var(--nh-primary)/0.45)]'
+        )}
       >
-        {text}
+        {isAI && parsed.question ? (
+          <div className="space-y-3">
+            {parsed.commentary && (
+              <p className="text-sm leading-relaxed text-muted">
+                <SlitRiseText
+                  as="span"
+                  text={parsed.commentary}
+                  splitBy="words"
+                  staggerDuration={0.012}
+                  trigger="mount"
+                />
+              </p>
+            )}
+            <div className="rounded-xl border-l-2 border-primary bg-primary-soft/60 px-3.5 py-2.5">
+              <span className="block text-[10px] font-semibold uppercase tracking-[0.12em] text-primary mb-1">
+                Question
+              </span>
+              <p className="text-[13.5px] font-semibold leading-snug text-foreground">
+                <SlitRiseText
+                  as="span"
+                  text={parsed.question}
+                  splitBy="words"
+                  staggerDuration={0.014}
+                  trigger="mount"
+                />
+              </p>
+            </div>
+          </div>
+        ) : (
+          <SlitRiseText
+            as="span"
+            text={text}
+            splitBy="words"
+            staggerDuration={isAI ? 0.014 : 0.006}
+            trigger="mount"
+            className="leading-relaxed"
+          />
+        )}
       </div>
-    </div>
+    </SlitRiseCard>
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
 const InterviewPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const {
+    topic = '',
+    subject = 'DSA',
+    config = {},
+    resumeSessionId = null,
+  } = location.state || {};
 
-  // location.state carries { topic, subject } passed from TopicSelectPage
-  // Fallback to defaults if navigated directly (for dev)
-  const { topic = "General", subject = "DSA" } = location.state || {};
-
-  // ── Hooks ──
   const interview = useInterview();
   const speech = useSpeech();
 
-  // ── Local UI state ──
-  const [textInput, setTextInput] = useState("");     // manual text input
-  const [ttsEnabled, setTtsEnabled] = useState(true); // user can mute AI voice
-  const [hasStarted, setHasStarted] = useState(false); // prevent double start
+  const [textInput, setTextInput] = useState('');
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [hasStarted, setHasStarted] = useState(false);
+  const [confirmExitOpen, setConfirmExitOpen] = useState(false);
 
-  // ── Refs ──
-  const chatEndRef = useRef(null); // for auto-scroll
+  const chatScrollRef = useRef(null);
+  const chatEndRef = useRef(null);
   const textareaRef = useRef(null);
-  const startTimeRef = useRef(null);
+  const elapsedSecondsRef = useRef(0);
 
-  // ── Auto-scroll chat to bottom on new messages ──
+  const handleTimerTick = useCallback((secs) => {
+    elapsedSecondsRef.current = secs;
+  }, []);
+
+  // Scroll ONLY the internal chat container — never pull the outer page down
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = chatScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [interview.conversationHistory, interview.isAnswerLoading]);
 
-  // ── Start the session on mount ──
   useEffect(() => {
-    if (hasStarted) return; // strict mode double-effect guard
+    if (hasStarted) return;
     setHasStarted(true);
-    startTimeRef.current = new Date();
 
-    interview.startSession(topic, subject).then((firstQuestion) => {
-      if (firstQuestion && ttsEnabled) {
-        speech.speak(firstQuestion);
-      }
-    });
+    if (resumeSessionId) {
+      interview.resumeActiveSession(resumeSessionId);
+    } else if (topic) {
+      interview
+        .startSession(topic, subject, config)
+        .then((firstQuestion) => {
+          if (firstQuestion && ttsEnabled) {
+            speech.speak(firstQuestion);
+          }
+        })
+        .catch(() => {
+          // surfaced via hook error state
+        });
+    } else {
+      // Returned to /interview directly — restore active in-progress session instead of abandoning it
+      interview.resumeActiveSession();
+    }
+    // Intentionally do NOT abandon the session on unmount so switching pages preserves full Q&A
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    // Abandon session if user navigates away without completing
-    return () => {
-      if (
-        interview.status === SESSION_STATUS.IN_PROGRESS ||
-        interview.status === SESSION_STATUS.STARTING
-      ) {
-        interview.abandonSession();
-      }
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // intentionally empty — runs once on mount
-
-  // ── Navigate to feedback when session completes ──
   useEffect(() => {
     if (interview.status === SESSION_STATUS.COMPLETED && interview.evaluation) {
-      // Short delay for user to read the closing message
       const t = setTimeout(() => {
-        navigate("/feedback", {
+        const target = interview.sessionId ? `/feedback/${interview.sessionId}` : '/feedback';
+        navigate(target, {
           state: {
             evaluation: interview.evaluation,
             sessionId: interview.sessionId,
             topic: interview.sessionTopic,
             subject: interview.sessionSubject,
-            conversationHistory: interview.conversationHistory,
+            role: interview.sessionMeta.role,
+            interviewType: interview.sessionMeta.interviewType,
+            difficulty: interview.sessionMeta.difficulty,
           },
         });
-      }, 1500);
+      }, 1200);
       return () => clearTimeout(t);
     }
   }, [interview.status, interview.evaluation, navigate, interview]);
 
-  // ── Sync speech transcript → text input ──
-  // When mic is active, mirror what user is saying into the text input
   useEffect(() => {
     if (speech.isListening) {
       setTextInput(speech.transcript);
     }
   }, [speech.transcript, speech.isListening]);
 
-  // ── Handle mic toggle ──
   const handleMicToggle = useCallback(() => {
     if (speech.isListening) {
-      // Stop listening — the transcript stays in textInput for user to review/edit
       speech.stopListening();
     } else {
-      // Start listening — stop TTS first (don't speak over user's mic)
       speech.stopSpeaking();
-      setTextInput(""); // clear any previous text
+      setTextInput('');
       speech.resetTranscript();
       speech.startListening();
     }
   }, [speech]);
 
-  // ── Handle answer submission ──
   const handleSubmit = useCallback(async () => {
     const answer = textInput.trim() || speech.transcript.trim();
-    if (!answer) return;
-    if (interview.isAnswerLoading) return;
-    if (interview.status !== SESSION_STATUS.IN_PROGRESS) return;
+    if (!answer || interview.isAnswerLoading || interview.status !== SESSION_STATUS.IN_PROGRESS) {
+      return;
+    }
 
-    // Stop mic/speech if active
     if (speech.isListening) speech.stopListening();
     if (speech.isSpeaking) speech.stopSpeaking();
     speech.resetTranscript();
-
-    setTextInput(""); // clear input immediately (optimistic UI)
+    setTextInput('');
 
     try {
       const result = await interview.submitAnswer(answer);
-
-      // If we got a next question back, read it aloud
-      if (result?.type === "question" && ttsEnabled) {
+      if (result?.type === 'question' && ttsEnabled) {
         speech.speak(result.question);
       }
     } catch {
-      // Error is already set in interview hook — UI will show it
+      // error shown inside hook banner
     }
   }, [textInput, speech, interview, ttsEnabled]);
 
-  // ── Handle Enter key in textarea (Ctrl+Enter = submit) ──
-  const handleKeyDown = useCallback(
-    (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        handleSubmit();
-      }
-    },
-    [handleSubmit]
-  );
-
-  // ── Handle manual typing (stop mic if user starts typing) ──
   const handleTextChange = (e) => {
-    if (speech.isListening) {
-      speech.stopListening();
-    }
+    if (speech.isListening) speech.stopListening();
     setTextInput(e.target.value);
   };
 
-  // ─── RENDER ───────────────────────────────────────────────────────────────
+  const handleConfirmExit = async () => {
+    setConfirmExitOpen(false);
+    if (speech.isListening) speech.stopListening();
+    if (speech.isSpeaking) speech.stopSpeaking();
+    await interview.pauseSession(elapsedSecondsRef.current);
+    navigate('/history');
+  };
+
   const isLoading =
     interview.status === SESSION_STATUS.STARTING || interview.isAnswerLoading;
-  const isCompleting = interview.status === SESSION_STATUS.EVALUATING ||
+  const isCompleting =
+    interview.status === SESSION_STATUS.EVALUATING ||
     interview.status === SESSION_STATUS.COMPLETED;
 
-  return (
-    <PageWrapper>
-      <div className="flex flex-col h-[calc(100vh-4rem)] max-w-3xl mx-auto">
+  const displayTopic = interview.sessionTopic || topic || 'AI Interview';
+  const displaySubject = interview.sessionSubject || subject || 'DSA';
+  const targetCount = interview.targetQuestions || config.questionCount || 5;
+  const activeRole = interview.sessionMeta.role || config.role || 'Software Engineer';
+  const activeType = interview.sessionMeta.interviewType || config.interviewType || 'technical';
+  const activeTopics =
+    Array.isArray(interview.sessionMeta.topics) && interview.sessionMeta.topics.length > 0
+      ? interview.sessionMeta.topics
+      : Array.isArray(config.topics) && config.topics.length > 0
+      ? config.topics
+      : [displayTopic];
+  const headerTitle =
+    activeTopics.length > 1 ? `${activeTopics[0]} +${activeTopics.length - 1} more` : displayTopic;
 
-        {/* ── Session Header ── */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigate("/topics")}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-              title="Leave interview"
-            >
-              <ChevronLeft size={18} />
-            </button>
-            <div>
-              <h1 className="font-semibold text-white text-sm">{topic}</h1>
-              <p className="text-xs text-slate-400">{subject} Interview</p>
+  const isExpectingEvaluation =
+    interview.isAnswerLoading && interview.questionNumber >= targetCount;
+  const thinkingPhase =
+    interview.status === SESSION_STATUS.STARTING
+      ? 'question'
+      : isCompleting || isExpectingEvaluation
+      ? 'evaluation'
+      : 'followup';
+
+  const handleRetryStart = () => {
+    interview
+      .startSession(topic, subject, config)
+      .then((firstQuestion) => {
+        if (firstQuestion && ttsEnabled) speech.speak(firstQuestion);
+      })
+      .catch(() => {});
+  };
+
+  const handleRetryAnswer = () => {
+    if (!interview.lastFailedAnswer || interview.isAnswerLoading) return;
+    interview
+      .submitAnswer(interview.lastFailedAnswer)
+      .then((result) => {
+        if (result?.type === 'question' && ttsEnabled) speech.speak(result.question);
+      })
+      .catch(() => {});
+  };
+
+  return (
+    <PageWrapper fullWidth>
+      <Card className="flex flex-col h-[calc(100vh-7.5rem)] overflow-hidden bg-surface">
+        {/* Session Header */}
+        <div className="border-b border-border bg-surface">
+          <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <IconButton
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  interview.status === SESSION_STATUS.IN_PROGRESS
+                    ? setConfirmExitOpen(true)
+                    : navigate('/topics')
+                }
+                title="Leave interview"
+                aria-label="Leave interview"
+              >
+                <ChevronLeft size={16} />
+              </IconButton>
+              <div className="min-w-0">
+                <SlitRiseText
+                  as="h1"
+                  text={headerTitle}
+                  trigger="mount"
+                  className="font-display font-semibold text-foreground text-sm truncate"
+                />
+                <p className="text-xs text-subtle truncate">
+                  {activeRole} · <span className="capitalize">{activeType}</span> · {displaySubject}
+                  {activeTopics.length > 1 ? ` · ${activeTopics.length} topics` : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              <Badge variant="primary" className="tabular-nums">
+                Q{Math.min(interview.questionNumber || 1, targetCount)}/{targetCount}
+              </Badge>
+              {interview.startTime && (
+                <SessionTimer
+                  baseSeconds={interview.elapsedBaseSeconds}
+                  sessionStartTime={interview.startTime}
+                  onTick={handleTimerTick}
+                />
+              )}
+              <IconButton
+                size="sm"
+                onClick={() => {
+                  setTtsEnabled((v) => !v);
+                  if (speech.isSpeaking) speech.stopSpeaking();
+                }}
+                title={ttsEnabled ? 'Mute AI voice' : 'Enable AI voice'}
+                aria-label={ttsEnabled ? 'Mute AI voice' : 'Enable AI voice'}
+                className={ttsEnabled ? 'text-primary bg-primary-soft' : ''}
+              >
+                {ttsEnabled ? <Volume2 size={15} /> : <VolumeX size={15} />}
+              </IconButton>
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
-            {/* Question counter */}
-            <span className="text-xs text-slate-400 bg-slate-800 px-2.5 py-1 rounded-full">
-              Q{interview.questionNumber}
-              <span className="text-slate-600">/8-10</span>
-            </span>
-
-            {/* Timer */}
-            {startTimeRef.current && (
-              <SessionTimer startTime={startTimeRef.current} />
-            )}
-
-            {/* TTS toggle */}
-            <button
-              onClick={() => {
-                setTtsEnabled((v) => !v);
-                if (speech.isSpeaking) speech.stopSpeaking();
-              }}
-              className={`p-1.5 rounded-lg transition-colors ${
-                ttsEnabled
-                  ? "text-indigo-400 hover:bg-indigo-500/10"
-                  : "text-slate-600 hover:text-slate-400 hover:bg-slate-800"
-              }`}
-              title={ttsEnabled ? "Mute AI voice" : "Enable AI voice"}
-            >
-              {ttsEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-            </button>
-          </div>
+          <ProgressBar
+            value={Math.max(0, interview.questionNumber)}
+            max={targetCount}
+            className="h-1 rounded-none"
+          />
         </div>
 
-        {/* ── Chat Area ── */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-1">
-
-          {/* Starting state */}
-          {interview.status === SESSION_STATUS.STARTING && (
-            <div className="flex items-center justify-center h-32 gap-3 text-slate-400">
-              <Loader2 size={20} className="animate-spin text-indigo-400" />
-              <span className="text-sm">Starting your interview session…</span>
-            </div>
-          )}
-
-          {/* Error state */}
-          {interview.status === SESSION_STATUS.ERROR && (
-            <div className="flex items-center gap-3 p-4 bg-red-500/10 border border-red-500/30 rounded-xl text-red-400">
-              <AlertCircle size={18} className="shrink-0" />
-              <div>
-                <p className="text-sm font-medium">Failed to start session</p>
-                <p className="text-xs mt-0.5 text-red-400/70">{interview.error}</p>
+        {/* Chat Area (isolated scroll so mouse wheel scrolls chat smoothly and page stays fixed) */}
+        <div
+          ref={chatScrollRef}
+          data-lenis-prevent
+          className="flex-1 overflow-y-auto overscroll-contain px-4 sm:px-6 py-5 bg-background/60"
+        >
+          {interview.status === SESSION_STATUS.IDLE && (
+            <div className="flex flex-col items-center justify-center text-center py-16 px-4 space-y-3">
+              <p className="text-base font-semibold text-foreground">No active interview session</p>
+              <p className="text-sm text-muted max-w-md">
+                Start a new tailored interview from the Studio, or resume a previous session from Interview History.
+              </p>
+              <div className="flex items-center gap-3 pt-2">
                 <button
-                  onClick={() => navigate("/settings")}
-                  className="text-xs underline mt-1 hover:text-red-300"
+                  type="button"
+                  onClick={() => navigate('/topics')}
+                  className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:opacity-90 transition-opacity"
                 >
-                  Check your API key in Settings →
+                  Start New Interview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/history')}
+                  className="px-4 py-2 rounded-xl border border-border bg-surface text-foreground text-sm font-medium hover:bg-surface-muted transition-colors"
+                >
+                  Interview History
                 </button>
               </div>
             </div>
           )}
 
-          {/* Conversation messages */}
+          {interview.status === SESSION_STATUS.STARTING && (
+            <AIThinkingStatus phase="question" />
+          )}
+
+          {interview.status === SESSION_STATUS.ERROR && (
+            <div className="flex items-start gap-3 p-4 bg-destructive-soft border border-destructive/20 rounded-2xl text-destructive">
+              <AlertCircle size={18} className="shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <p className="text-sm font-semibold">Failed to start session</p>
+                <p className="text-xs mt-0.5 opacity-90">{interview.error}</p>
+                <div className="flex items-center gap-4 mt-2.5">
+                  <button
+                    type="button"
+                    onClick={handleRetryStart}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold underline"
+                  >
+                    <RotateCcw size={12} />
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/settings')}
+                    className="text-xs font-medium underline"
+                  >
+                    Check your API key in Settings →
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {interview.conversationHistory.map((msg, idx) => (
             <ChatBubble key={idx} role={msg.role} text={msg.text} />
           ))}
 
-          {/* AI typing indicator while waiting for next question */}
-          {interview.isAnswerLoading && <ChatBubble role="ai" isLoading />}
+          {interview.isAnswerLoading && (
+            <AIThinkingStatus phase={thinkingPhase} />
+          )}
 
-          {/* Completing state */}
-          {isCompleting && (
-            <div className="flex items-center justify-center gap-3 py-6 text-indigo-400">
-              <Loader2 size={18} className="animate-spin" />
-              <span className="text-sm">Generating your evaluation…</span>
+          {interview.error && interview.status === SESSION_STATUS.IN_PROGRESS && (
+            <div className="mb-3 flex items-center justify-between gap-3 px-3.5 py-2.5 bg-destructive-soft border border-destructive/20 rounded-xl text-xs text-destructive">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle size={14} className="shrink-0" />
+                <span className="truncate">{interview.error}</span>
+              </div>
+              {interview.lastFailedAnswer && (
+                <button
+                  type="button"
+                  onClick={handleRetryAnswer}
+                  disabled={interview.isAnswerLoading}
+                  className="inline-flex items-center gap-1 font-semibold underline shrink-0"
+                >
+                  <RotateCcw size={12} />
+                  Retry
+                </button>
+              )}
             </div>
           )}
 
-          {/* Auto-scroll anchor */}
+          {isCompleting && !interview.isAnswerLoading && (
+            <AIThinkingStatus phase="evaluation" />
+          )}
+
           <div ref={chatEndRef} />
         </div>
 
-        {/* ── Input Area ── */}
+        {/* Input Composer */}
         {interview.status === SESSION_STATUS.IN_PROGRESS && (
-          <div className="border-t border-slate-800 px-4 py-3 space-y-2">
-
-            {/* Live transcript indicator */}
+          <div className="border-t border-border bg-surface px-4 sm:px-5 py-3.5 space-y-2.5">
             {speech.isListening && (
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-indigo-500/10 border border-indigo-500/30 rounded-lg">
-                {/* Animated recording dot */}
-                <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse shrink-0" />
-                <span className="text-xs text-indigo-300 truncate">
-                  {speech.transcript || "Listening… speak your answer"}
+              <div className="flex items-center gap-2 px-3 py-1.5 bg-primary-soft border border-primary/20 rounded-xl">
+                <span className="w-2 h-2 bg-destructive rounded-full animate-pulse shrink-0" />
+                <span className="text-xs text-primary truncate">
+                  {speech.transcript || 'Listening… speak your answer'}
                 </span>
               </div>
             )}
 
-            {/* Speech error */}
             {speech.error && (
-              <div className="flex items-center gap-2 text-xs text-amber-400 px-1">
+              <div className="flex items-center gap-2 text-xs text-warning px-1">
                 <AlertCircle size={13} />
                 <span>{speech.error} — use the text box below instead.</span>
               </div>
             )}
 
-            {/* Main input row */}
-            <div className="flex items-end gap-2">
-
-              {/* Mic button — only show if STT is supported */}
-              {speech.isSTTSupported && (
-                <button
-                  onClick={handleMicToggle}
-                  disabled={isLoading}
-                  className={`p-3 rounded-xl transition-all shrink-0 ${
-                    speech.isListening
-                      ? "bg-red-500 hover:bg-red-600 text-white shadow-lg shadow-red-500/30 animate-pulse"
-                      : "bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
-                  } disabled:opacity-40 disabled:cursor-not-allowed`}
-                  title={speech.isListening ? "Stop recording" : "Start recording"}
-                >
-                  {speech.isListening ? <MicOff size={18} /> : <Mic size={18} />}
-                </button>
-              )}
-
-              {/* Text fallback / editable transcript */}
-              <div className="flex-1 relative">
-                <textarea
-                  ref={textareaRef}
-                  value={textInput}
-                  onChange={handleTextChange}
-                  onKeyDown={handleKeyDown}
-                  placeholder={
-                    speech.isSTTSupported
-                      ? "Or type your answer here… (Ctrl+Enter to send)"
-                      : "Type your answer here… (Ctrl+Enter to send)"
-                  }
-                  rows={2}
-                  disabled={isLoading}
-                  className="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-100 placeholder-slate-500 resize-none focus:outline-none focus:border-indigo-500 transition-colors disabled:opacity-40"
-                />
+            {!speech.isSTTSupported && (
+              <div className="flex items-center gap-2 px-3 py-2 bg-warning-soft border border-warning/20 rounded-xl">
+                <MessageSquare size={14} className="text-warning shrink-0" />
+                <p className="text-xs text-muted">
+                  Speech recognition isn&apos;t available in this browser. Type your answer below (Chrome or Edge recommended for voice).
+                </p>
               </div>
+            )}
 
-              {/* Send button */}
-              <button
-                onClick={handleSubmit}
-                disabled={isLoading || (!textInput.trim() && !speech.transcript.trim())}
-                className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition-all disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-                title="Submit answer"
-              >
-                {isLoading ? (
-                  <Loader2 size={18} className="animate-spin" />
-                ) : (
-                  <Send size={18} />
-                )}
-              </button>
-            </div>
-
-            {/* Helper text */}
-            <p className="text-xs text-slate-600 text-center">
-              {speech.isSTTSupported
-                ? "Mic button to record • Edit transcript if needed • Send to submit"
-                : "Type your answer • Ctrl+Enter to submit"}
-            </p>
+            <ThinkingModePromptBox
+              textareaRef={textareaRef}
+              value={textInput}
+              onChange={handleTextChange}
+              onSubmit={handleSubmit}
+              disabled={isLoading}
+              loading={isLoading}
+              isListening={speech.isListening}
+              isSTTSupported={speech.isSTTSupported}
+              onMicToggle={handleMicToggle}
+              statusLabel={
+                speech.isListening
+                  ? 'Voice active — click mic to stop'
+                  : speech.isSpeaking
+                  ? 'AI interviewer speaking…'
+                  : 'Text & voice ready'
+              }
+            />
           </div>
         )}
+      </Card>
 
-        {/* ── No speech support notice (only show once at session start) ── */}
-        {interview.status === SESSION_STATUS.IN_PROGRESS &&
-          !speech.isSTTSupported && (
-            <div className="mx-4 mb-2 flex items-center gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-              <MessageSquare size={14} className="text-amber-400 shrink-0" />
-              <p className="text-xs text-amber-300/70">
-                Speech recognition isn&apos;t available in this browser. Use text input.
-                Chrome or Edge recommended for full voice experience.
-              </p>
-            </div>
-          )}
-      </div>
+      <ConfirmDialog
+        open={confirmExitOpen}
+        title="Save & exit interview?"
+        description="Your progress and all questions & answers will be saved as In Progress so you can resume anytime from Interview History."
+        confirmLabel="Save & Exit"
+        cancelLabel="Stay"
+        onConfirm={handleConfirmExit}
+        onCancel={() => setConfirmExitOpen(false)}
+      />
     </PageWrapper>
   );
 };

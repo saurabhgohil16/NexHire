@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useEffect, useState } from 'react';
+import { useNavigate, useLocation, useParams, Link } from 'react-router-dom';
 import {
   CheckCircle2,
   AlertTriangle,
@@ -7,318 +7,422 @@ import {
   RotateCcw,
   BarChart2,
   ChevronRight,
+  ChevronDown,
   Star,
-  Target,
   MessageSquare,
-} from "lucide-react";
-import PageWrapper from "../components/layout/PageWrapper";
+  Lightbulb,
+  BookOpen,
+  History,
+  Sparkles,
+} from 'lucide-react';
+import axiosInstance from '@/api/axiosInstance';
+import PageWrapper from '@/components/layout/PageWrapper';
+import {
+  Badge,
+  Button,
+  Card,
+  PageHeader,
+  ProgressBar,
+  ProgressRing,
+  SectionHeader,
+} from '@/components/ui/primitives';
+import { ErrorState, LoadingState } from '@/components/ui/StateViews';
+import SlitRiseText from '@/components/ui/slit-rise-text';
+import SlitRiseCard from '@/components/ui/slit-rise-card';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// FeedbackPage.jsx
-//
-// Renders the post-session evaluation after the AI finishes the interview.
-//
-// Input: evaluation JSON (from location.state, set by InterviewPage navigate call)
-// Shape of evaluation from AI:
-//   {
-//     type: "evaluation",
-//     scores: [
-//       { question: "...", score: 7, feedback: "..." },
-//       ...
-//     ],
-//     overall: 6.5,
-//     improve: ["...", "...", "..."]
-//   }
-//
-// Why receive via location.state instead of fetching from API?
-//   We already have the data in memory from the interview session.
-//   No need for an extra round-trip. This is the "read from write path" pattern.
-//   We also store sessionId in state so user can go to session history later.
-//
-// Layout:
-//   ┌─────────────────────────────────────────┐
-//   │  Hero: Overall score + session meta     │
-//   ├─────────────────────────────────────────┤
-//   │  Per-answer score cards (scrollable)    │
-//   │    Q1: score ring + feedback text       │
-//   │    Q2: ...                              │
-//   ├─────────────────────────────────────────┤
-//   │  Improvement areas section              │
-//   ├─────────────────────────────────────────┤
-//   │  Actions: Try Again | View Progress     │
-//   └─────────────────────────────────────────┘
-// ─────────────────────────────────────────────────────────────────────────────
-
-// ── Score color classification ──
-// Maps a 1-10 score to visual treatment
-const getScoreColor = (score) => {
-  if (score >= 8) return { text: "text-emerald-400", bg: "bg-emerald-500/10", border: "border-emerald-500/30", label: "Excellent" };
-  if (score >= 6) return { text: "text-indigo-400", bg: "bg-indigo-500/10", border: "border-indigo-500/30", label: "Good" };
-  if (score >= 4) return { text: "text-amber-400", bg: "bg-amber-500/10", border: "border-amber-500/30", label: "Average" };
-  return { text: "text-red-400", bg: "bg-red-500/10", border: "border-red-500/30", label: "Needs Work" };
+const getScoreMeta = (score) => {
+  if (score >= 8) return { variant: 'success', label: 'Excellent' };
+  if (score >= 6) return { variant: 'primary', label: 'Good' };
+  if (score >= 4) return { variant: 'warning', label: 'Average' };
+  return { variant: 'destructive', label: 'Needs Work' };
 };
 
-// ── Circular score ring using SVG ──
-// A clean visual representation of a 1-10 score
-const ScoreRing = ({ score, size = 64 }) => {
-  const radius = (size - 8) / 2;
-  const circumference = 2 * Math.PI * radius;
-  // Map 1-10 to 0-100%, but clamp to valid range
-  const percent = Math.min(Math.max((score / 10) * 100, 0), 100);
-  const strokeDashoffset = circumference - (percent / 100) * circumference;
-  const colors = getScoreColor(score);
+const QuestionBreakdownCard = ({ item, index }) => {
+  const [open, setOpen] = useState(index === 0);
+  const meta = getScoreMeta(item.score || 0);
+  const hasDetails =
+    (item.strengths && item.strengths.length > 0) ||
+    (item.missingPoints && item.missingPoints.length > 0) ||
+    Boolean(item.improvement) ||
+    Boolean(item.modelAnswer);
 
   return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg
-        width={size}
-        height={size}
-        className="-rotate-90"
-        viewBox={`0 0 ${size} ${size}`}
-      >
-        {/* Background ring */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          strokeWidth={4}
-          className="stroke-slate-700"
-        />
-        {/* Score arc */}
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          strokeWidth={4}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={strokeDashoffset}
-          className={`transition-all duration-700 ${
-            score >= 8 ? "stroke-emerald-400" :
-            score >= 6 ? "stroke-indigo-400" :
-            score >= 4 ? "stroke-amber-400" :
-            "stroke-red-400"
-          }`}
-        />
-      </svg>
-      <span className={`absolute text-sm font-bold ${colors.text}`}>
-        {score}
-      </span>
-    </div>
-  );
-};
-
-// ── Overall score hero display ──
-const OverallScoreHero = ({ overall, topic, subject }) => {
-  const colors = getScoreColor(overall);
-
-  return (
-    <div className="text-center py-8 px-6">
-      {/* Score ring — larger version for the hero */}
-      <div className="flex justify-center mb-4">
-        <ScoreRing score={overall} size={96} />
-      </div>
-
-      <h2 className={`text-3xl font-bold ${colors.text}`}>
-        {overall} <span className="text-slate-500 text-xl font-normal">/ 10</span>
-      </h2>
-      <p className={`text-sm mt-1 ${colors.text} opacity-75`}>{colors.label}</p>
-
-      <div className="mt-3">
-        <span className="text-slate-300 font-medium">{topic}</span>
-        <span className="text-slate-500 text-sm"> · {subject}</span>
-      </div>
-
-      {/* Motivational message based on score */}
-      <p className="text-slate-400 text-sm mt-3 max-w-xs mx-auto">
-        {overall >= 8
-          ? "Outstanding performance! You're interview-ready for this topic. 🎯"
-          : overall >= 6
-          ? "Solid performance. A bit more practice and you'll nail it. 💪"
-          : overall >= 4
-          ? "Good attempt. Review the feedback below and practice again. 📖"
-          : "Keep going — every interview makes you better. Study and retry! 🚀"}
-      </p>
-    </div>
-  );
-};
-
-// ── Individual question score card ──
-const QuestionCard = ({ item, index }) => {
-  const colors = getScoreColor(item.score);
-
-  return (
-    <div className={`rounded-xl border ${colors.border} ${colors.bg} p-4`}>
-      <div className="flex items-start gap-3">
-        {/* Score ring */}
-        <ScoreRing score={item.score} size={48} />
-
-        <div className="flex-1 min-w-0">
-          {/* Question header */}
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-              Q{index + 1}
-            </span>
-            <span className={`text-xs px-2 py-0.5 rounded-full ${colors.bg} ${colors.text} border ${colors.border}`}>
-              {colors.label}
-            </span>
-          </div>
-
-          {/* Question text */}
-          <p className="text-slate-200 text-sm font-medium leading-relaxed mb-2">
-            {item.question}
-          </p>
-
-          {/* AI feedback */}
-          {item.feedback && (
-            <div className="flex items-start gap-2 mt-2 pt-2 border-t border-slate-700/50">
-              <MessageSquare size={13} className="text-slate-500 mt-0.5 shrink-0" />
-              <p className="text-slate-400 text-xs leading-relaxed">{item.feedback}</p>
+    <SlitRiseCard delay={Math.min(index * 0.04, 0.25)}>
+      <Card className="overflow-hidden">
+        <div className="p-5 flex items-start gap-4">
+          <ProgressRing score={item.score || 0} max={10} size={52} strokeWidth={4.5} />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-subtle uppercase tracking-wider">
+                  Q{index + 1}
+                </span>
+                <Badge variant={meta.variant}>{meta.label}</Badge>
+              </div>
+              {hasDetails && (
+                <button
+                  type="button"
+                  onClick={() => setOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  {open ? 'Hide details' : 'Details'}
+                  <ChevronDown size={14} className={open ? 'rotate-180 transition-transform' : 'transition-transform'} />
+                </button>
+              )}
             </div>
-          )}
+
+            <SlitRiseText
+              as="p"
+              text={item.question || 'Interview question'}
+              splitBy="words"
+              staggerDuration={0.012}
+              className="text-sm font-medium text-foreground leading-relaxed"
+            />
+
+            {item.feedback && (
+              <div className="flex items-start gap-2 mt-3 pt-3 border-t border-border">
+                <MessageSquare size={14} className="text-subtle mt-0.5 shrink-0" />
+                <p className="text-xs text-muted leading-relaxed">{item.feedback}</p>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </div>
+
+        {hasDetails && open && (
+          <div className="border-t border-border bg-surface-muted/40 p-5 space-y-4 text-xs">
+            {item.strengths?.length > 0 && (
+              <div>
+                <p className="font-semibold text-success mb-1.5">Answered well</p>
+                <ul className="list-disc pl-4 space-y-1 text-foreground">
+                  {item.strengths.map((s, i) => <li key={i}>{s}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {item.missingPoints?.length > 0 && (
+              <div>
+                <p className="font-semibold text-warning mb-1.5">Missing points</p>
+                <ul className="list-disc pl-4 space-y-1 text-foreground">
+                  {item.missingPoints.map((m, i) => <li key={i}>{m}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {item.improvement && (
+              <div className="flex items-start gap-2 bg-surface border border-border rounded-xl p-3">
+                <Lightbulb size={14} className="text-primary shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-foreground mb-0.5">How to improve</p>
+                  <p className="text-muted leading-relaxed">{item.improvement}</p>
+                </div>
+              </div>
+            )}
+
+            {item.modelAnswer && (
+              <div className="flex items-start gap-2 bg-primary-soft/50 border border-primary/20 rounded-xl p-3">
+                <Sparkles size={14} className="text-primary shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold text-primary mb-0.5">Example strong answer</p>
+                  <p className="text-foreground leading-relaxed">{item.modelAnswer}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+    </SlitRiseCard>
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
 const FeedbackPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { sessionId: paramSessionId } = useParams();
 
-  // Receive evaluation data passed from InterviewPage via navigate state
-  const {
-    evaluation,
-    sessionId,
-    topic = "Interview",
-    subject = "DSA",
-    // conversationHistory  // available if needed for future full transcript view
-  } = location.state || {};
+  const stateData = location.state || {};
+  const [sessionInfo, setSessionInfo] = useState(
+    stateData.evaluation
+      ? {
+          evaluation: stateData.evaluation,
+          topic: stateData.topic || 'Interview',
+          subject: stateData.subject || 'DSA',
+          role: stateData.role || 'Software Engineer',
+          interviewType: stateData.interviewType || 'technical',
+          difficulty: stateData.difficulty || 'intermediate',
+        }
+      : null
+  );
+  const [loading, setLoading] = useState(!stateData.evaluation && Boolean(paramSessionId));
+  const [error, setError] = useState('');
 
-  // Guard: if no evaluation data, redirect to dashboard
-  // This handles direct URL navigation or missing state
   useEffect(() => {
-    if (!evaluation) {
-      navigate("/dashboard", { replace: true });
+    if (sessionInfo || !paramSessionId) {
+      if (!sessionInfo && !paramSessionId) {
+        navigate('/history', { replace: true });
+      }
+      return;
     }
-  }, [evaluation, navigate]);
 
-  if (!evaluation) return null; // render nothing while redirecting
+    const fetchSession = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await axiosInstance.get(`/session/${paramSessionId}`);
+        const s = res.data.session;
+        if (!s?.evaluation) {
+          setError('No evaluation is available for this session yet.');
+        } else {
+          setSessionInfo({
+            evaluation: s.evaluation,
+            topic: s.topic,
+            subject: s.subject,
+            role: s.role,
+            interviewType: s.interviewType,
+            difficulty: s.difficulty,
+          });
+        }
+      } catch (err) {
+        setError(err.response?.data?.message || 'Could not load interview feedback.');
+      } finally {
+        setLoading(false);
+      }
+    };
 
-  const { scores = [], overall = 0, improve = [] } = evaluation;
+    fetchSession();
+  }, [paramSessionId, sessionInfo, navigate]);
 
-  // ── Score distribution for quick stats ──
+  if (loading) {
+    return (
+      <PageWrapper>
+        <LoadingState message="Loading interview feedback…" />
+      </PageWrapper>
+    );
+  }
+
+  if (error || !sessionInfo) {
+    return (
+      <PageWrapper>
+        <ErrorState
+          message={error || 'Evaluation not found.'}
+          onRetry={() => navigate('/history')}
+        />
+      </PageWrapper>
+    );
+  }
+
+  const { evaluation, topic, subject, role, interviewType, difficulty } = sessionInfo;
+  const {
+    scores = [],
+    overall = 0,
+    technicalScore = null,
+    communicationScore = null,
+    relevanceScore = null,
+    strengths = [],
+    weakAreas = [],
+    improve = [],
+    recommendedTopics = [],
+    nextSteps = [],
+  } = evaluation;
+
+  const overallMeta = getScoreMeta(overall);
   const avgScore = scores.length
-    ? (scores.reduce((sum, s) => sum + s.score, 0) / scores.length).toFixed(1)
-    : 0;
-  const highScores = scores.filter((s) => s.score >= 7).length;
-  const lowScores = scores.filter((s) => s.score < 5).length;
+    ? (scores.reduce((sum, s) => sum + (Number(s.score) || 0), 0) / scores.length).toFixed(1)
+    : Number(overall || 0).toFixed(1);
 
-  // ─── RENDER ───────────────────────────────────────────────────────────────
+  const criteriaMetrics = [
+    { label: 'Technical Knowledge', value: technicalScore },
+    { label: 'Communication', value: communicationScore },
+    { label: 'Answer Relevance', value: relevanceScore },
+  ].filter((m) => m.value !== null && m.value !== undefined);
+
   return (
     <PageWrapper>
-      <div className="max-w-2xl mx-auto px-4 py-6">
+      <div className="max-w-3xl mx-auto space-y-6">
+        <PageHeader
+          title={
+            <SlitRiseText
+              as="span"
+              text="Session Feedback"
+              trigger="mount"
+              staggerDuration={0.018}
+            />
+          }
+          description={`${role} · ${interviewType} · ${difficulty} · ${topic} (${subject})`}
+          action={
+            <Badge variant="success">
+              <CheckCircle2 size={13} />
+              Completed
+            </Badge>
+          }
+        />
 
-        {/* ── Header ── */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-xl font-bold text-white">Session Feedback</h1>
-            <p className="text-sm text-slate-400 mt-0.5">
-              {scores.length} questions answered
-            </p>
-          </div>
-          <CheckCircle2 size={28} className="text-emerald-400" />
-        </div>
-
-        {/* ── Overall Score Hero ── */}
-        <div className="bg-slate-800/60 border border-slate-700 rounded-2xl mb-6">
-          <OverallScoreHero overall={overall} topic={topic} subject={subject} />
-
-          {/* Quick stats row */}
-          <div className="grid grid-cols-3 divide-x divide-slate-700 border-t border-slate-700">
-            <div className="py-3 text-center">
-              <p className="text-sm font-semibold text-slate-200">{avgScore}</p>
-              <p className="text-xs text-slate-500 mt-0.5">Avg Score</p>
+        {/* Overall Hero */}
+        <SlitRiseCard trigger="mount">
+          <Card className="overflow-hidden">
+            <div className="text-center py-9 px-6">
+              <div className="flex justify-center mb-4">
+                <ProgressRing score={overall} max={10} size={104} strokeWidth={7} />
+              </div>
+              <div className="flex items-center justify-center gap-2">
+                <h2 className="font-display text-3xl font-bold text-foreground tabular-nums">
+                  {overall}
+                </h2>
+                <span className="text-lg text-subtle">/ 10</span>
+              </div>
+              <div className="mt-2">
+                <Badge variant={overallMeta.variant}>{overallMeta.label}</Badge>
+              </div>
+              <p className="text-sm text-muted mt-3">
+                Average across {scores.length || 1} evaluated item{scores.length === 1 ? '' : 's'}:{' '}
+                <strong className="text-foreground">{avgScore}/10</strong>
+              </p>
             </div>
-            <div className="py-3 text-center">
-              <p className="text-sm font-semibold text-emerald-400">{highScores}</p>
-              <p className="text-xs text-slate-500 mt-0.5">Strong (7+)</p>
-            </div>
-            <div className="py-3 text-center">
-              <p className="text-sm font-semibold text-amber-400">{lowScores}</p>
-              <p className="text-xs text-slate-500 mt-0.5">Needs Work (&lt;5)</p>
-            </div>
-          </div>
-        </div>
 
-        {/* ── Per-Question Breakdown ── */}
-        <section className="mb-6">
-          <div className="flex items-center gap-2 mb-3">
-            <Star size={16} className="text-indigo-400" />
-            <h2 className="text-sm font-semibold text-slate-200 uppercase tracking-wider">
-              Answer Breakdown
-            </h2>
+            {criteriaMetrics.length > 0 && (
+              <div className="border-t border-border bg-surface-muted/40 px-6 py-5 grid grid-cols-1 sm:grid-cols-3 gap-5">
+                {criteriaMetrics.map((metric) => (
+                  <div key={metric.label}>
+                    <div className="flex items-center justify-between text-xs mb-1.5">
+                      <span className="text-muted font-medium">{metric.label}</span>
+                      <span className="font-bold text-foreground tabular-nums">{metric.value}/10</span>
+                    </div>
+                    <ProgressBar value={metric.value} max={10} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </SlitRiseCard>
+
+        {/* Strengths & Weak Areas */}
+        {(strengths.length > 0 || weakAreas.length > 0) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {strengths.length > 0 && (
+              <Card className="p-5 bg-success-soft/50 border-success/20">
+                <h3 className="text-sm font-semibold text-foreground mb-2.5 flex items-center gap-2">
+                  <CheckCircle2 size={15} className="text-success" />
+                  Key Strengths
+                </h3>
+                <ul className="space-y-1.5 text-sm text-foreground">
+                  {strengths.map((s, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="text-success mt-1">•</span>
+                      <span>{s}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
+            {weakAreas.length > 0 && (
+              <Card className="p-5 bg-warning-soft/50 border-warning/20">
+                <h3 className="text-sm font-semibold text-foreground mb-2.5 flex items-center gap-2">
+                  <AlertTriangle size={15} className="text-warning" />
+                  Weak Areas
+                </h3>
+                <ul className="space-y-1.5 text-sm text-foreground">
+                  {weakAreas.map((w, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="text-warning mt-1">•</span>
+                      <span>{w}</span>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
           </div>
-          <div className="space-y-3">
+        )}
+
+        {/* Per-Question Breakdown */}
+        {scores.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Star size={16} className="text-primary" />
+              <SectionHeader title="Question-by-Question Evaluation" />
+            </div>
             {scores.map((item, idx) => (
-              <QuestionCard key={idx} item={item} index={idx} />
+              <QuestionBreakdownCard key={idx} item={item} index={idx} />
             ))}
-          </div>
-        </section>
-
-        {/* ── Improvement Areas ── */}
-        {improve.length > 0 && (
-          <section className="mb-8">
-            <div className="flex items-center gap-2 mb-3">
-              <TrendingUp size={16} className="text-amber-400" />
-              <h2 className="text-sm font-semibold text-slate-200 uppercase tracking-wider">
-                Focus Areas
-              </h2>
-            </div>
-            <div className="bg-amber-500/5 border border-amber-500/20 rounded-xl p-4 space-y-2">
-              {improve.map((area, idx) => (
-                <div key={idx} className="flex items-start gap-2">
-                  <AlertTriangle size={14} className="text-amber-400 shrink-0 mt-0.5" />
-                  <p className="text-slate-300 text-sm">{area}</p>
-                </div>
-              ))}
-            </div>
           </section>
         )}
 
-        {/* ── Action Buttons ── */}
-        <div className="flex flex-col sm:flex-row gap-3">
-          <button
-            onClick={() =>
-              navigate("/topics", { state: { preselect: { topic, subject } } })
-            }
-            className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors"
+        {/* Improvement Suggestions & Next Steps */}
+        {(improve.length > 0 || recommendedTopics.length > 0 || nextSteps.length > 0) && (
+          <section className="space-y-4">
+            {improve.length > 0 && (
+              <Card className="p-5 bg-warning-soft/40 border-warning/25 space-y-2">
+                <div className="flex items-center gap-2 mb-1">
+                  <TrendingUp size={16} className="text-warning" />
+                  <h3 className="text-sm font-semibold text-foreground">Improvement Suggestions</h3>
+                </div>
+                {improve.map((area, idx) => (
+                  <p key={idx} className="text-sm text-foreground flex items-start gap-2">
+                    <span className="text-warning">→</span>
+                    <span>{area}</span>
+                  </p>
+                ))}
+              </Card>
+            )}
+
+            {recommendedTopics.length > 0 && (
+              <Card className="p-5">
+                <div className="flex items-center gap-2 mb-3">
+                  <BookOpen size={15} className="text-primary" />
+                  <h3 className="text-sm font-semibold text-foreground">Recommended Topics to Revise</h3>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {recommendedTopics.map((rt, i) => (
+                    <Badge key={i} variant="primary">{rt}</Badge>
+                  ))}
+                </div>
+              </Card>
+            )}
+
+            {nextSteps.length > 0 && (
+              <Card className="p-5">
+                <h3 className="text-sm font-semibold text-foreground mb-2">Actionable Next Steps</h3>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-muted">
+                  {nextSteps.map((step, i) => <li key={i}>{step}</li>)}
+                </ul>
+              </Card>
+            )}
+          </section>
+        )}
+
+        {/* Actions */}
+        <div className="flex flex-col sm:flex-row gap-3 pt-2">
+          <Button
+            size="lg"
+            className="flex-1"
+            onClick={() => navigate('/topics', { state: { preselect: { topic, subject } } })}
           >
             <RotateCcw size={16} />
             Practice Again
-          </button>
-
-          <button
-            onClick={() => navigate("/progress")}
-            className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition-colors"
+          </Button>
+          <Button
+            size="lg"
+            variant="secondary"
+            className="flex-1"
+            onClick={() => navigate('/progress')}
           >
             <BarChart2 size={16} />
-            View Progress
-          </button>
+            View Analytics
+          </Button>
+          <Link to="/history" className="flex-1">
+            <Button size="lg" variant="secondary" className="w-full">
+              <History size={16} />
+              History
+            </Button>
+          </Link>
         </div>
 
-        {/* ── Dashboard link ── */}
         <button
-          onClick={() => navigate("/dashboard")}
-          className="w-full mt-3 flex items-center justify-center gap-1 text-sm text-slate-500 hover:text-slate-300 transition-colors py-2"
+          type="button"
+          onClick={() => navigate('/dashboard')}
+          className="w-full inline-flex items-center justify-center gap-1 text-sm text-muted hover:text-foreground transition-colors py-2"
         >
           Back to Dashboard
           <ChevronRight size={14} />
         </button>
-
       </div>
     </PageWrapper>
   );

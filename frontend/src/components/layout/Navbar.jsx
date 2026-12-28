@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { LayoutDashboard, BookOpen, BarChart2, Settings, LogOut } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import SlitRiseText from '@/components/ui/slit-rise-text';
 
 const NAV_LINKS = [
   { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -24,8 +25,9 @@ const Navbar = () => {
       <div className="max-w-5xl mx-auto px-4 h-14 flex items-center justify-between">
 
         {/* Brand */}
-        <Link to="/dashboard" className="text-xl font-bold text-white">
-          Prep<span className="text-indigo-400">AI</span>
+        <Link to="/dashboard" className="text-xl font-bold text-white inline-flex items-center">
+          <SlitRiseText as="span" text="Nex" trigger="mount" staggerDuration={0.03} />
+          <SlitRiseText as="span" text="Hire" trigger="mount" delay={0.08} staggerDuration={0.03} className="text-indigo-400" />
         </Link>
 
         {/* Links */}
@@ -42,7 +44,7 @@ const Navbar = () => {
                     : 'text-gray-400 hover:text-white hover:bg-gray-800'}`}
               >
                 <Icon size={15} />
-                {label}
+                <SlitRiseText as="span" text={label} trigger="mount" splitBy="words" delay={0.12} />
               </Link>
             );
           })}

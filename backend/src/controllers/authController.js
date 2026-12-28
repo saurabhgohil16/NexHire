@@ -1,80 +1,120 @@
 const User = require('../models/User');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { SAFE_USER_PROJECTION } = require('../middleware/authMiddleware');
+const PlatformSettings = require('../models/PlatformSettings');
+const AuditLog = require('../models/AuditLog');
+
+const serializeAuthUser = (user) => ({
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    role: user.role || 'student',
+    isActive: user.isActive !== false,
+    onboardingComplete: Boolean(user.onboardingComplete),
+    preparationLevel: user.preparationLevel,
+    preferredAIProvider: user.preferredAIProvider,
+});
 
 // @desc    Register a new user
 // @route   POST /api/auth/register
 exports.registerUser = async (req, res) => {
     try {
-        const { name, email, password } = req.body;
-
-        // 1. Check if user already exists
-        const userExists = await User.findOne({ email });
-        if (userExists) {
-            return res.status(400).json({ message: 'User already exists' });
+        const settings = await PlatformSettings.findOne({ key: 'global' }).lean();
+        if (settings && settings.registrationEnabled === false) {
+            return res.status(403).json({
+                success: false,
+                message: 'New registrations are currently disabled by the administrator.',
+            });
         }
 
-        // 2. Hash the password (Security first!) [cite: 98, 391]
+        const name = String(req.body.name || '').trim();
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const password = String(req.body.password || '');
+
+        const userExists = await User.findOne({ email });
+        if (userExists) {
+            return res.status(400).json({ success: false, message: 'User already exists' });
+        }
+
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
-        // 3. Create the user [cite: 266]
         const user = await User.create({
             name,
             email,
-            passwordHash: hashedPassword
+            passwordHash: hashedPassword,
         });
 
-        if (user) {
-            // 4. Generate a JWT token [cite: 390]
-            const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-                expiresIn: '7d'
-            });
+        const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
+            expiresIn: '7d',
+        });
 
-            res.status(201).json({
-                token,
-                user: {
-                    id: user._id,
-                    name: user.name,
-                    email: user.email
-                }
-            });
-        }
+        return res.status(201).json({
+            token,
+            user: serializeAuthUser(user),
+        });
     } catch (error) {
-        res.status(500).json({ message: 'Server error', error: error.message });
+        if (error.code === 11000) {
+            return res.status(400).json({ success: false, message: 'User already exists' });
+        }
+        console.error('[AuthController] registerUser error:', error.message);
+        return res.status(500).json({ success: false, message: 'Registration failed. Please try again.' });
     }
 };
-
 
 // @desc    Authenticate user & get token
 // @route   POST /api/auth/login
 exports.loginUser = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        const email = String(req.body.email || '').trim().toLowerCase();
+        const password = String(req.body.password || '');
 
-        // 1. Find user by email
         const user = await User.findOne({ email });
 
-        // 2. Check if user exists and password matches
-        // We use bcrypt.compare to check the plain text password against the hash
         if (user && (await bcrypt.compare(password, user.passwordHash))) {
+            if (user.isActive === false) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Your account has been deactivated. Please contact an administrator.',
+                });
+            }
+
+            user.lastLoginAt = new Date();
+            await user.save();
+
+            if (user.role === 'admin') {
+                await AuditLog.create({
+                    actorId: user._id,
+                    actorEmail: user.email,
+                    actorRole: 'admin',
+                    action: 'ADMIN_LOGIN',
+                    resourceType: 'auth',
+                    resourceId: String(user._id),
+                    summary: `Admin signed in: ${user.email}`,
+                    ip: req.ip || '',
+                }).catch(() => {});
+            }
+
+            const rememberMe =
+                typeof req.body.rememberMe === 'boolean' ? req.body.rememberMe : null;
+            const expiresIn =
+                rememberMe === true ? '30d' : rememberMe === false ? '1d' : '7d';
+
             const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-                expiresIn: '7d'
+                expiresIn,
             });
 
-            res.json({
+            return res.json({
                 token,
-                user: {
-                    id: user._id,
-                    name: user.name,
-                    email: user.email
-                }
+                user: serializeAuthUser(user),
             });
-        } else {
-            res.status(401).json({ message: 'Invalid email or password' });
         }
+
+        return res.status(401).json({ success: false, message: 'Invalid email or password' });
     } catch (error) {
-        res.status(500).json({ message: 'Server error', error: error.message });
+        console.error('[AuthController] loginUser error:', error.message);
+        return res.status(500).json({ success: false, message: 'Login failed. Please try again.' });
     }
 };
 
@@ -82,10 +122,13 @@ exports.loginUser = async (req, res) => {
 // @route   GET /api/auth/me
 exports.getMe = async (req, res) => {
     try {
-        // req.user will be set by our middleware 
-        const user = await User.findById(req.user.id).select('-passwordHash');
-        res.json(user);
+        const user = await User.findById(req.user._id).select(SAFE_USER_PROJECTION);
+        if (!user) {
+            return res.status(404).json({ success: false, message: 'User not found' });
+        }
+        return res.json(user);
     } catch (error) {
-        res.status(500).json({ message: 'Server error', error: error.message });
+        console.error('[AuthController] getMe error:', error.message);
+        return res.status(500).json({ success: false, message: 'Failed to load user profile' });
     }
 };
