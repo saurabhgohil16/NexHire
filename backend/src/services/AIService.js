@@ -142,7 +142,9 @@ exports.generateAIResponseWithMeta = async (
         chatHistory,
         userMessage: `<candidate_answer>\n${sanitizeBlock(userMessage, 10000)}\n</candidate_answer>`,
         requestedProvider,
-        task: 'interview',
+        task: config.task || 'interview',
+        jsonMode: Boolean(config.jsonMode),
+        ...(config.maxTokens ? { maxTokens: config.maxTokens } : {}),
     });
     return {
         text: result.text,

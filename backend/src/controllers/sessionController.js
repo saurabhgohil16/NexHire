@@ -305,6 +305,7 @@ exports.answerSession = async (req, res) => {
             currentQuestionNumber: answeredAfterThis + 1,
             jobDescription: session.jobDescription,
             customInstructions: session.customInstructions,
+            ...(isLastQuestion ? { task: 'interview_evaluation', jsonMode: true, maxTokens: 4096 } : {}),
         };
 
         const aiResult = await AIService.generateAIResponseWithMeta(
@@ -326,12 +327,41 @@ exports.answerSession = async (req, res) => {
 
         const aiResponse = aiResult.text;
 
+        const parseEvaluationJson = (rawText) => {
+            const cleaned = String(rawText || '')
+                .replace(/```json\s*/gi, '')
+                .replace(/```\s*/g, '')
+                .trim();
+            const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+            if (!jsonMatch) throw new Error('No JSON object found in AI response');
+            try {
+                return JSON.parse(jsonMatch[0]);
+            } catch {
+                // Tolerate harmless trailing commas emitted by some models
+                const repaired = jsonMatch[0].replace(/,\s*([}\]])/g, '$1');
+                return JSON.parse(repaired);
+            }
+        };
+
         if (isLastQuestion || aiResponse.includes('"overall"')) {
             try {
-                const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
-                if (!jsonMatch) throw new Error('No JSON object found in AI response');
-
-                const parsed = JSON.parse(jsonMatch[0]);
+                let parsed;
+                try {
+                    parsed = parseEvaluationJson(aiResponse);
+                } catch (firstErr) {
+                    if (!isLastQuestion) throw firstErr;
+                    const retryResult = await AIService.generateAIResponseWithMeta(
+                        fullUser || user,
+                        session.topic,
+                        session.questionsAsked.map((q) => q.questionText),
+                        {},
+                        chatHistory,
+                        `${aiPrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object matching the FINAL EVALUATION JSON SCHEMA. No markdown fences, no extra text, and keep each feedback/modelAnswer concise.`,
+                        aiResult.provider || session.providerUsed || null,
+                        { ...config, task: 'interview_evaluation', jsonMode: true, maxTokens: 4096 }
+                    );
+                    parsed = parseEvaluationJson(retryResult.text);
+                }
                 const evaluation = normalizeEvaluation(parsed, 0);
 
                 // Merge per-question scores/details back into questionsAsked
