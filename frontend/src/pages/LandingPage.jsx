@@ -223,8 +223,20 @@ export default function LandingPage() {
       <footer className="border-t border-border bg-background">
         <BlurFade delay={0.05} yOffset={10} blur="6px" amount={0.1}>
           <div className="mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-3 px-5 py-6 sm:px-8 text-xs text-subtle">
-            <span>NexHire — Prepare Smarter. Interview Better. Get Hired.</span>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-col sm:flex-row items-center gap-1.5 sm:gap-2.5 text-center sm:text-left">
+              <span>NexHire — Prepare Smarter. Interview Better. Get Hired.</span>
+              <span className="hidden sm:inline text-border-strong" aria-hidden="true">·</span>
+              <span>Built by Saurabh Gohil</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <a
+                href="https://portfolio-saurabh-1410.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-foreground transition-colors"
+              >
+                My Portfolio ↗
+              </a>
               <Link to="/login" className="hover:text-foreground transition-colors">
                 Sign in
               </Link>

@@ -479,6 +479,25 @@ const AppShell = ({ children, fullWidth = false }) => {
               {children}
             </motion.div>
           </main>
+          <footer className="relative z-10 border-t border-border/60">
+            <div
+              className={
+                fullWidth
+                  ? 'mx-auto flex max-w-[1440px] flex-col sm:flex-row items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-4 text-xs text-subtle'
+                  : 'mx-auto flex max-w-6xl flex-col sm:flex-row items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 py-4 text-xs text-subtle'
+              }
+            >
+              <span>Built by Saurabh Gohil</span>
+              <a
+                href="https://portfolio-saurabh-1410.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-foreground transition-colors"
+              >
+                My Portfolio ↗
+              </a>
+            </div>
+          </footer>
         </div>
 
       {/* Topic search modal */}
